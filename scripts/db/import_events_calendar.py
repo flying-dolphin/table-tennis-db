@@ -293,13 +293,15 @@ def classify_event_by_name(name: str) -> tuple[str | None, str | None]:
 
     # ITTF World Team Championships
     elif 'World Team Championships Finals' in name or 'WTTTC Finals' in name:
-        return 'ITTF WTTC', 'WTTC Finals'
+        return 'ITTF WTTC', '--'
     elif 'World Team Championships' in name or 'World Team Table Tennis Championships' in name:
         return 'ITTF WTTC', '--'
 
     # ITTF World Table Tennis Championships (individual) — new naming
+    elif 'World Championships Finals' in name:
+        return 'ITTF WTTC', 'WTTC Finals'
     elif 'World Table Tennis Championships' in name:
-        return 'ITTF WTTC', '--'
+        return 'ITTF WTTC', 'WTTC Finals'
 
     # ITTF Mixed Team World Cup — 必须在通用 World Cup 前判断
     elif 'Mixed Team World Cup' in name:

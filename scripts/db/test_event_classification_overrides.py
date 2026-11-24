@@ -57,6 +57,8 @@ class EventClassificationOverrideTests(unittest.TestCase):
                 "Olympic Qualification",
                 "--",
             ),
+            "ITTF World Team Championships Finals London 2026": ("ITTF WTTC", "--"),
+            "ITTF World Championships Finals Astana 2027": ("ITTF WTTC", "WTTC Finals"),
         }
 
         for name, expected in cases.items():
