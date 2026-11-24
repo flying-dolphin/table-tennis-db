@@ -1,8 +1,8 @@
 {
   "metadata": {
     "version": "2.0",
-    "updated_at": "2026-11-24T16:05:53.396274",
-    "total_entries": 5154
+    "updated_at": "2026-11-24T17:00:00.000000",
+    "total_entries": 5155
   },
   "entries": {
     "ma long": {
@@ -1114,6 +1114,19 @@
         "locations": "location"
       },
       "updated_at": "2026-04-13T01:25:46.366202"
+    },
+    "bru": {
+      "original": "BRU",
+      "translated": "文莱",
+      "categories": [
+        "locations"
+      ],
+      "source": "dict",
+      "review_status": "pending",
+      "validators": {
+        "locations": "location"
+      },
+      "updated_at": "2026-11-24T00:00:00"
     },
     "oma": {
       "original": "OMA",

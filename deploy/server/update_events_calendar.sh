@@ -212,8 +212,15 @@ else:
 
 payload_year = payload.get("year")
 events = payload.get("events") or []
+placeholder_locations = {"TBC", "TBD"}
 missing_name_zh = [item.get("name") for item in events if not item.get("name_zh")]
-missing_location_zh = [item.get("name") for item in events if item.get("location") and not item.get("location_zh")]
+missing_location_zh = [
+    item.get("name")
+    for item in events
+    if item.get("location")
+    and (item.get("location") or "").strip().upper() not in placeholder_locations
+    and not item.get("location_zh")
+]
 with_href = [item for item in events if item.get("href")]
 
 if payload_year != year:
