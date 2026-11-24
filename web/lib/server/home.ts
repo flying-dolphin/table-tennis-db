@@ -1,12 +1,45 @@
 import { db } from '@/lib/server/db';
 import { filterAvatarFile } from '@/lib/server/avatarManifest';
 
-export function getHomeCalendar(year?: number) {
-  const availableYears = db
+function getBeijingCurrentYear(now: Date = new Date()): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+  }).formatToParts(now);
+  const yearPart = parts.find((part) => part.type === 'year')?.value;
+  const parsed = yearPart ? Number(yearPart) : NaN;
+  return Number.isFinite(parsed) ? parsed : now.getFullYear();
+}
+
+export function resolveHomeCalendarYears(
+  availableYears: number[],
+  requestedYear?: number,
+  currentYear: number = getBeijingCurrentYear(),
+): number[] {
+  if (requestedYear !== undefined) {
+    return [requestedYear];
+  }
+
+  const targetYears = [currentYear, currentYear + 1].filter((item) => availableYears.includes(item));
+  if (targetYears.length > 0) {
+    return targetYears;
+  }
+
+  if (availableYears.length > 0) {
+    return [availableYears[0]];
+  }
+
+  return [currentYear];
+}
+
+export function getHomeCalendar(year?: number, currentYear?: number) {
+  const availableYearRows = db
     .prepare('SELECT DISTINCT year FROM events_calendar ORDER BY year DESC')
     .all() as Array<{ year: number }>;
+  const availableYears = availableYearRows.map((item) => item.year);
+  const resolvedYears = resolveHomeCalendarYears(availableYears, year, currentYear);
+  const placeholders = resolvedYears.map(() => '?').join(', ');
 
-  const resolvedYear = year ?? availableYears[0]?.year ?? new Date().getFullYear();
   const events = db
     .prepare(
       `
@@ -29,7 +62,7 @@ export function getHomeCalendar(year?: number) {
           cat.sort_order AS sortOrder
         FROM events_calendar ec
         LEFT JOIN event_categories cat ON cat.id = ec.event_category_id
-        WHERE ec.year = ?
+        WHERE ec.year IN (${placeholders})
           AND (cat.filtering_only IS NULL OR cat.filtering_only = 0)
           AND cat.sort_order BETWEEN 1 AND 14
           AND (
@@ -37,14 +70,15 @@ export function getHomeCalendar(year?: number) {
             OR ec.name LIKE '%Asian%'
             OR ec.name_zh LIKE '%亚洲%'
           )
-        ORDER BY COALESCE(ec.start_date, ''), ec.date_range, ec.name
+        ORDER BY ec.year ASC, COALESCE(ec.start_date, ''), ec.date_range, ec.name
       `,
     )
-    .all(resolvedYear);
+    .all(...resolvedYears);
 
   return {
-    year: resolvedYear,
-    availableYears: availableYears.map((item) => item.year),
+    year: resolvedYears[0],
+    years: resolvedYears,
+    availableYears,
     events,
   };
 }

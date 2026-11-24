@@ -33,6 +33,7 @@ type CalendarResponse = {
   message: string;
   data: {
     year: number;
+    years?: number[];
     availableYears: number[];
     events: CalendarEvent[];
   };
@@ -111,11 +112,30 @@ type EventRange = {
   endDay: number;
 };
 
-function parseDateString(value: string | null): Date | null {
+type ParsedDateParts = {
+  year: number;
+  month: number;
+  day: number;
+};
+
+function parseDateString(value: string | null): ParsedDateParts | null {
   if (!value) return null;
+  const isoMatch = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return date;
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+  };
 }
 
 function parseDateRange(event: CalendarEvent): EventRange | null {
@@ -124,25 +144,28 @@ function parseDateRange(event: CalendarEvent): EventRange | null {
   if (startDate && endDate) {
     return {
       event,
-      startYear: startDate.getFullYear(),
-      startMonth: startDate.getMonth() + 1,
-      startDay: startDate.getDate(),
-      endYear: endDate.getFullYear(),
-      endMonth: endDate.getMonth() + 1,
-      endDay: endDate.getDate(),
+      startYear: startDate.year,
+      startMonth: startDate.month,
+      startDay: startDate.day,
+      endYear: endDate.year,
+      endMonth: endDate.month,
+      endDay: endDate.day,
     };
   }
 
   const zh = event.dateRangeZh ?? "";
   const zhMatch = zh.match(/(\d{2})-(\d{1,2})至(\d{2})-(\d{1,2})/);
   if (zhMatch) {
+    const startMonth = Number(zhMatch[1]);
+    const endMonth = Number(zhMatch[3]);
+    const endYear = endMonth < startMonth && startMonth >= 10 ? event.year + 1 : event.year;
     return {
       event,
       startYear: event.year,
-      startMonth: Number(zhMatch[1]),
+      startMonth,
       startDay: Number(zhMatch[2]),
-      endYear: event.year,
-      endMonth: Number(zhMatch[3]),
+      endYear,
+      endMonth,
       endDay: Number(zhMatch[4]),
     };
   }
@@ -151,13 +174,16 @@ function parseDateRange(event: CalendarEvent): EventRange | null {
   const enSingle = en.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/);
   const enRange = en.match(/(\d{1,2})\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s*-\s*(\d{1,2})\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/);
   if (enRange) {
+    const startMonth = MONTH_INDEX_MAP[enRange[2]];
+    const endMonth = MONTH_INDEX_MAP[enRange[4]];
+    const endYear = endMonth < startMonth && startMonth >= 10 ? event.year + 1 : event.year;
     return {
       event,
       startYear: event.year,
-      startMonth: MONTH_INDEX_MAP[enRange[2]],
+      startMonth,
       startDay: Number(enRange[1]),
-      endYear: event.year,
-      endMonth: MONTH_INDEX_MAP[enRange[4]],
+      endYear,
+      endMonth,
       endDay: Number(enRange[3]),
     };
   }
@@ -299,22 +325,26 @@ function buildMonthWeeks(year: number, month: number, events: EventRange[]): Wee
   return weeks;
 }
 
-function buildMonthCards(events: CalendarEvent[]) {
+function buildMonthCards(events: CalendarEvent[]): MonthCard[] {
   const parsed = events.map(parseDateRange).filter((item): item is EventRange => Boolean(item));
+  const allowedYears = new Set(events.map((event) => event.year));
   const monthMap = new Map<string, { year: number; month: number; events: EventRange[] }>();
 
   for (const item of parsed) {
-    const minMonthKey = item.event.year * 12 + 1;
-    const maxMonthKey = item.event.year * 12 + 12;
-    const startKey = Math.max(minMonthKey, item.startYear * 12 + item.startMonth);
-    const endKey = Math.min(maxMonthKey, item.endYear * 12 + item.endMonth);
+    const startIndex = item.startYear * 12 + (item.startMonth - 1);
+    const endIndex = item.endYear * 12 + (item.endMonth - 1);
+    const rangeStart = Math.min(startIndex, endIndex);
+    const rangeEnd = Math.max(startIndex, endIndex);
 
-    for (let monthKey = startKey; monthKey <= endKey; monthKey += 1) {
-      const month = monthKey - item.event.year * 12;
-      const key = `${item.event.year}-${month}`;
+    for (let monthIndex = rangeStart; monthIndex <= rangeEnd; monthIndex += 1) {
+      const year = Math.floor(monthIndex / 12);
+      if (!allowedYears.has(year)) continue;
+
+      const month = (monthIndex % 12) + 1;
+      const key = `${year}-${month}`;
       if (!monthMap.has(key)) {
         monthMap.set(key, {
-          year: item.event.year,
+          year,
           month,
           events: [],
         });
@@ -334,6 +364,21 @@ function buildMonthCards(events: CalendarEvent[]) {
       eventCount: value.events.length,
     }))
     .sort((a, b) => a.year * 12 + a.month - (b.year * 12 + b.month));
+}
+
+function resolveInitialMonthIndex(monthData: MonthCard[], now: Date = new Date()): number {
+  if (monthData.length === 0) return 0;
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  const currentMonthKey = currentYear * 12 + currentMonth;
+
+  const exactIndex = monthData.findIndex((month) => month.year === currentYear && month.month === currentMonth);
+  if (exactIndex >= 0) return exactIndex;
+
+  const nextUpcomingIndex = monthData.findIndex((month) => month.year * 12 + month.month >= currentMonthKey);
+  if (nextUpcomingIndex >= 0) return nextUpcomingIndex;
+
+  return monthData.length - 1;
 }
 
 function renderMonthCardContent(month: MonthCard, isModal: boolean) {
@@ -618,12 +663,7 @@ export default function EventScroller() {
   const [carouselWidth, setCarouselWidth] = useState(0);
   const sizerRef = useRef<HTMLDivElement>(null);
   const monthData = useMemo(() => buildMonthCards(events), [events]);
-  const initialIndex = useMemo(() => {
-    const now = new Date();
-    const currentMonthId = `${now.getFullYear()}-${now.getMonth() + 1}`;
-    const found = monthData.findIndex((month) => month.id === currentMonthId);
-    return found >= 0 ? found : 0;
-  }, [monthData]);
+  const initialIndex = useMemo(() => resolveInitialMonthIndex(monthData), [monthData]);
 
   useEffect(() => {
     let canceled = false;
