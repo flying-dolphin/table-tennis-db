@@ -200,7 +200,92 @@ def _parse_embedded_fabrik_rows(page_html: str, top_n: int) -> list[dict[str, An
     return rows
 
 
+def _extract_wr_data_payload(page_html: str) -> dict[str, Any] | None:
+    if not isinstance(page_html, str) or "wr-data" not in page_html:
+        return None
+    soup = BeautifulSoup(page_html, "html.parser")
+    script = soup.select_one("script#wr-data")
+    if script is None:
+        return None
+    raw_text = (script.string or script.get_text() or "").strip()
+    if not raw_text:
+        return None
+    try:
+        payload = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("r"), list):
+        return None
+    return payload
+
+
+def parse_wr_data_rankings(
+    page_html: str,
+    top_n: int,
+) -> tuple[list[dict[str, Any]], int, int] | None:
+    """Parse full ranking list from the redesigned <script id="wr-data"> JSON."""
+    payload = _extract_wr_data_payload(page_html)
+    if payload is None:
+        return None
+
+    raw_rows = payload["r"]
+    reported_total = len(raw_rows)
+    page_size = parse_int(payload.get("per"), default=100) or 100
+    countries = payload.get("cn") if isinstance(payload.get("cn"), dict) else {}
+    continents = payload.get("ct") if isinstance(payload.get("ct"), dict) else {}
+    urls = payload.get("u") if isinstance(payload.get("u"), dict) else {}
+    prof_prefix = str(urls.get("prof") or "/index.php/profiles/players-profiles?pid=")
+
+    rows: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for entry in raw_rows:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 7:
+            continue
+        rank = parse_int(entry[0], default=-1)
+        if rank <= 0:
+            continue
+
+        name = normalize_player_name(normalize_space(str(entry[2] or "")))
+        country_code = normalize_space(str(entry[3] or "")).upper()
+        country_info = countries.get(country_code)
+        country_name = (
+            country_info[0]
+            if isinstance(country_info, list) and country_info
+            else country_code
+        )
+        country = normalize_space(str(country_name or country_code)).upper()
+        points = parse_int(entry[4])
+        continent = normalize_space(str(continents.get(str(entry[5]), ""))).upper()
+        player_id_int = parse_int(entry[6], default=0)
+        player_id = str(player_id_int) if player_id_int > 0 else None
+        if player_id and player_id in seen_ids:
+            continue
+        if player_id:
+            seen_ids.add(player_id)
+        profile_url = absolutize_results_url(f"{prof_prefix}{player_id}") if player_id else None
+
+        rows.append(
+            {
+                "rank": rank,
+                "name": name,
+                "english_name": name,
+                "points": points,
+                "country": country,
+                "country_code": country_code,
+                "continent": continent,
+                "player_id": player_id,
+                "profile_url": profile_url,
+            }
+        )
+        if len(rows) >= top_n:
+            break
+    return rows, reported_total, page_size
+
+
 def parse_results_ranking_html(page_html: str, top_n: int) -> list[dict[str, Any]]:
+    wr_parsed = parse_wr_data_rankings(page_html, top_n)
+    if wr_parsed is not None:
+        return wr_parsed[0][:top_n]
     soup = BeautifulSoup(page_html, "html.parser")
     rows = _parse_dom_rows(soup, top_n)
     if rows:
@@ -209,6 +294,9 @@ def parse_results_ranking_html(page_html: str, top_n: int) -> list[dict[str, Any
 
 
 def extract_results_reported_total(page_html: str) -> int | None:
+    wr_payload = _extract_wr_data_payload(page_html)
+    if wr_payload is not None:
+        return len(wr_payload["r"]) or None
     soup = BeautifulSoup(page_html, "html.parser")
     pagination_text = " ".join(
         node.get_text(" ", strip=True)
@@ -1819,15 +1907,63 @@ def run(args: argparse.Namespace) -> int:
                 rankings = load_results_rankings_snapshot(resume_output, args.category, args.top)
             else:
                 try:
-                    page.locator("table").first.wait_for(timeout=15000)
+                    page.locator("table.wr-tbl, table#list_58_com_fabrik_58, table").first.wait_for(timeout=25000)
                 except Exception:
                     logger.warning("ranking table did not appear before timeout")
 
-                require_results_display_100(page)
-
+                initial_page_html = page.content()
+                wr_parsed = parse_wr_data_rankings(initial_page_html, args.top)
                 partial_payload: dict[str, Any] | None = None
                 targeted_rankings: list[dict[str, Any]] | None = None
-                if partial_resume_output is not None:
+                if wr_parsed is not None:
+                    raise_if_results_risk(page)
+                    wr_rankings, reported_total, wr_page_size = wr_parsed
+                    rows_valid, rows_reason = validate_results_rows(wr_rankings)
+                    if not rows_valid:
+                        raise RuntimeError(f"results wr-data invalid: {rows_reason}")
+                    validate_scraped_results_count(wr_rankings, args.top, reported_total)
+                    page_checkpoints = {
+                        "0": {
+                            "status": "complete",
+                            "row_count": len(wr_rankings),
+                            "parsed_count": len(wr_rankings),
+                            "first_rank": parse_int(wr_rankings[0].get("rank")) if wr_rankings else None,
+                            "last_rank": parse_int(wr_rankings[-1].get("rank")) if wr_rankings else None,
+                        }
+                    }
+                    save_json(
+                        output_file,
+                        build_output_payload(
+                            wr_rankings,
+                            args.category,
+                            target_url,
+                            pages_scraped=1,
+                            source_reported_total=reported_total,
+                            next_page_url=None,
+                            page_size=wr_page_size,
+                            page_checkpoints=page_checkpoints,
+                        ),
+                    )
+                    logger.info(
+                        "Parsed %d/%d results ranking rows from embedded #wr-data JSON (skipping Display # pagination)",
+                        len(wr_rankings),
+                        reported_total,
+                    )
+                    targeted_rankings = wr_rankings
+                else:
+                    try:
+                        page_title = page.title()
+                    except Exception:
+                        page_title = "?"
+                    html_len = len(initial_page_html) if isinstance(initial_page_html, str) else -1
+                    logger.info(
+                        "No embedded #wr-data found; falling back to legacy Display # flow (title=%r html_len=%d)",
+                        page_title,
+                        html_len,
+                    )
+                    require_results_display_100(page)
+
+                if targeted_rankings is None and partial_resume_output is not None:
                     partial_payload = json.loads(partial_resume_output.read_text(encoding="utf-8"))
                     live_html = page.content()
                     live_total = extract_results_reported_total(live_html)

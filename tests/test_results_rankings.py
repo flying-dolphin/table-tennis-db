@@ -36,6 +36,7 @@ from scrape_results_rankings import (
     recover_missing_profiles_with_browser,
     recover_missing_results_pages,
     navigate_results_page_offset,
+    parse_wr_data_rankings,
     require_results_display_100,
     scrape_results_rankings,
     select_profiles_to_refresh,
@@ -1741,6 +1742,133 @@ class DatabaseProfileCandidateTests(unittest.TestCase):
             )
 
         self.assertEqual(recovered, [])
+
+
+class WrDataRankingTests(unittest.TestCase):
+    def _sample_wr_html(self) -> str:
+        payload = {
+            "l": "ws",
+            "y": 0,
+            "g": "ws",
+            "week": 48,
+            "per": 100,
+            "u": {"prof": "/index.php/profiles/players-profiles?pid="},
+            "cn": {
+                "CHN": ["China", "/images/stories/flags/CHN.png"],
+                "JPN": ["Japan", "/images/stories/flags/JPN.png"],
+            },
+            "ct": {"1": "Europe", "2": "Asia"},
+            "r": [
+                [1, 0, "WANG Manyu", "CHN", 9265, 2, 121411, "", 0, 1],
+                [2, 0, "HARIMOTO Miwa", "JPN", 6889, 2, 136711, "", 4, 3],
+            ],
+        }
+        return (
+            '<div id="wr"><table class="wr-tbl"><tbody></tbody></table></div>'
+            f'<script id="wr-data" type="application/json">{json.dumps(payload)}</script>'
+        )
+
+    def test_parses_wr_data_rows_and_reported_total(self):
+        html = self._sample_wr_html()
+        parsed = parse_wr_data_rankings(html, top_n=1000)
+        self.assertIsNotNone(parsed)
+        rows, reported_total, page_size = parsed
+        self.assertEqual(reported_total, 2)
+        self.assertEqual(page_size, 100)
+        self.assertEqual(extract_results_reported_total(html), 2)
+        self.assertEqual(parse_results_ranking_html(html, top_n=1)[0]["player_id"], "121411")
+        self.assertEqual(
+            rows[0],
+            {
+                "rank": 1,
+                "name": "WANG Manyu",
+                "english_name": "WANG Manyu",
+                "points": 9265,
+                "country": "CHINA",
+                "country_code": "CHN",
+                "continent": "ASIA",
+                "player_id": "121411",
+                "profile_url": "https://results.ittf.link/index.php/profiles/players-profiles?pid=121411",
+            },
+        )
+        self.assertEqual(rows[1]["country"], "JAPAN")
+        self.assertEqual(rows[1]["player_id"], "136711")
+
+    def test_run_uses_wr_data_directly_without_display_100_or_pagination(self):
+        html = self._sample_wr_html()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            weekly_file = root / "weekly.json"
+            weekly_file.write_text(
+                json.dumps(
+                    {
+                        "total_players": 2,
+                        "rankings": [
+                            {"rank": 1, "name": "WANG Manyu", "country_code": "CHN", "points": 9265},
+                            {"rank": 2, "name": "HARIMOTO Miwa", "country_code": "JPN", "points": 6889},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            output_file = root / "results_women_top1000_test.json"
+            args = Namespace(
+                output_dir=str(root),
+                output=str(output_file),
+                checkpoint=str(root / "checkpoint.json"),
+                category="women",
+                top=1000,
+                force=False,
+                resume=False,
+                init_session=False,
+                weekly_file=str(weekly_file),
+                min_delay=0,
+                max_delay=0,
+                min_player_gap=0,
+                max_player_gap=0,
+                cdp_port=9223,
+                cdp_only=True,
+                headless=False,
+                slow_mo=0,
+                storage_state=str(root / "storage.json"),
+                profile_dir=str(root / "profiles"),
+                avatar_dir=str(root / "avatars"),
+                db_path=str(root / "ittf.db"),
+                aliases=None,
+                profile_scope="weekly",
+                ranking_only=True,
+            )
+            profile = {
+                "viewport_choices": [{"width": 1280, "height": 800}],
+                "dpr_choices": [1],
+                "user_agent": "test",
+                "sec_ch_ua": "test",
+                "sec_ch_ua_platform": "Windows",
+            }
+            page = MagicMock()
+            page.url = rankings.RANKING_URLS["women"]
+            page.content.return_value = html
+            page.title.return_value = "ITTF Table Tennis World Ranking - Women's Singles"
+            page.inner_text.return_value = "WANG Manyu HARIMOTO Miwa"
+            with (
+                patch("patchright.sync_api.sync_playwright"),
+                patch("scrape_results_rankings.select_browser_profiles", return_value=[profile]),
+                patch("scrape_results_rankings.open_browser_page", return_value=(True, MagicMock(), MagicMock(), page)),
+                patch("scrape_results_rankings.verify_cdp_session_or_prompt"),
+                patch("scrape_results_rankings.select_results_display_100") as select_100,
+                patch("scrape_results_rankings.navigate_results_page_offset") as navigate,
+                patch("scrape_results_rankings.close_browser_page"),
+            ):
+                rc = rankings.run(args)
+
+            self.assertEqual(rc, 0)
+            select_100.assert_not_called()
+            navigate.assert_not_called()
+            saved = json.loads(output_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["pages_scraped"], 1)
+            self.assertEqual(saved["total_players"], 2)
+            self.assertEqual(saved["source_reported_total"], 2)
+            self.assertEqual([r["player_id"] for r in saved["rankings"]], ["121411", "136711"])
 
 
 if __name__ == "__main__":
