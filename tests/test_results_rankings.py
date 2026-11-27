@@ -1871,5 +1871,116 @@ class WrDataRankingTests(unittest.TestCase):
             self.assertEqual([r["player_id"] for r in saved["rankings"]], ["121411", "136711"])
 
 
+class RankingClickProfileNavigationTests(unittest.TestCase):
+    def test_refresh_profiles_uses_ranking_click_opener_when_wr_table_present(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            args = Namespace(
+                profile_dir=str(root / "profiles"),
+                avatar_dir=str(root / "avatars"),
+                category="women",
+                resume=False,
+            )
+            delay_cfg = rankings.DelayConfig(0, 0, 0, 0)
+            checkpoint = CheckpointStore(root / "checkpoint.json")
+            page = MagicMock()
+            players = [
+                {
+                    "rank": 1,
+                    "name": "WANG Manyu",
+                    "english_name": "WANG Manyu",
+                    "player_id": "121411",
+                    "profile_url": "https://results.ittf.link/index.php/profiles/players-profiles?pid=121411",
+                }
+            ]
+            captured = {}
+
+            def fake_scrape(_page, _url, player_info, *_args, **kwargs):
+                captured["opener"] = kwargs.get("open_profile_page")
+                return {"player_id": player_info["player_id"]}, True
+
+            with (
+                patch("scrape_results_rankings.has_wr_ranking_table", return_value=True),
+                patch("scrape_results_rankings.scrape_player_profile", side_effect=fake_scrape),
+                patch("scrape_results_rankings.open_profile_from_ranking_page", return_value=(MagicMock(), lambda: None)) as open_from_ranking,
+            ):
+                refreshed = rankings.refresh_profiles(page, players, args, delay_cfg, checkpoint)
+                self.assertEqual(refreshed, 1)
+                self.assertIsNotNone(captured["opener"])
+                captured["opener"]()
+                open_from_ranking.assert_called_once_with(page, players[0], delay_cfg)
+
+    def test_open_profile_from_ranking_page_opens_new_tab_without_goto(self):
+        page = MagicMock()
+        profile_page = MagicMock()
+        profile_page.url = "https://results.ittf.link/index.php/profiles/players-profiles?pid=121411"
+        profile_page.inner_text.return_value = "WANG Manyu"
+        profile_page.title.return_value = "Player Profile"
+
+        expect_cm = MagicMock()
+        expect_cm.__enter__.return_value.value = profile_page
+        page.context.expect_page.return_value = expect_cm
+
+        link = MagicMock()
+        player = {"rank": 1, "name": "WANG Manyu", "player_id": "121411"}
+
+        with (
+            patch("scrape_results_rankings.locate_wr_profile_link", return_value=link),
+            patch("scrape_results_rankings._click_link_in_new_tab") as click_new_tab,
+            patch("scrape_results_rankings.human_sleep"),
+        ):
+            opened, cleanup = rankings.open_profile_from_ranking_page(
+                page, player, rankings.DelayConfig(0, 0, 0, 0),
+            )
+
+        self.assertIs(opened, profile_page)
+        click_new_tab.assert_called_once_with(page, link)
+        page.goto.assert_not_called()
+        profile_page.goto.assert_not_called()
+        cleanup()
+        profile_page.close.assert_called_once()
+
+    def test_open_profile_from_ranking_page_raises_429_and_closes_tab(self):
+        page = MagicMock()
+        profile_page = MagicMock()
+        profile_page.url = "https://results.ittf.link/index.php/profiles/players-profiles?pid=118762"
+        profile_page.inner_text.return_value = "Too Many Requests 3500s remaining"
+        profile_page.title.return_value = "429"
+
+        listeners = []
+        page.context.on.side_effect = lambda event, fn: listeners.append((event, fn))
+
+        expect_cm = MagicMock()
+        expect_cm.__enter__.return_value.value = profile_page
+        page.context.expect_page.return_value = expect_cm
+
+        def fire_429(_page, _link):
+            resp = MagicMock()
+            resp.request.resource_type = "document"
+            resp.status = 429
+            resp.status_text = "Too Many Requests"
+            resp.url = "https://results.ittf.link/index.php/profiles/players-profiles?pid=118762"
+            resp.headers = {}
+            for event, fn in listeners:
+                if event == "response":
+                    fn(resp)
+
+        with (
+            patch("scrape_results_rankings.locate_wr_profile_link", return_value=MagicMock()),
+            patch("scrape_results_rankings._click_link_in_new_tab", side_effect=fire_429),
+            patch("scrape_results_rankings.human_sleep"),
+        ):
+            with self.assertRaises(RiskControlTriggered) as raised:
+                rankings.open_profile_from_ranking_page(
+                    page,
+                    {"rank": 16, "name": "TEST", "player_id": "118762"},
+                    rankings.DelayConfig(0, 0, 0, 0),
+                )
+
+        self.assertEqual(raised.exception.status, 429)
+        self.assertEqual(raised.exception.retry_after_sec, 3500.0)
+        profile_page.close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

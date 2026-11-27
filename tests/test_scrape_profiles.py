@@ -182,6 +182,33 @@ class RedesignedProfileExtractionTests(unittest.TestCase):
             )
         self.assertIn("profile hero not found", str(raised.exception))
 
+    def test_extracts_matches_played_kpi_label(self):
+        year = str(datetime.now().year)
+        html = redesigned_profile_html(year).replace(
+            "<small>Matches</small>", "<small>Matches played</small>"
+        )
+        player = {
+            "player_id": "121411",
+            "name": "WANG Manyu",
+            "english_name": "WANG Manyu",
+            "country_code": "CHN",
+            "rank": 1,
+            "points": 9265,
+            "change": 0,
+        }
+        profile = extract_profile_info(
+            FakeHtmlPage(html),
+            player,
+            "https://results.ittf.link/index.php/profiles/players-profiles?pid=121411",
+        )
+        self.assertEqual(profile["career_stats"]["matches"], 516)
+        self.assertEqual(profile["career_stats"]["wins"], 444)
+        self.assertEqual(profile["career_stats"]["loses"], 72)
+        self.assertEqual(profile["current_year_stats"]["matches"], 54)
+        self.assertEqual(profile["current_year_stats"]["wins"], 45)
+        self.assertEqual(profile["current_year_stats"]["loses"], 9)
+        validate_scraped_profile(profile, "121411")
+
 
 class ScrapePlayerProfileTests(unittest.TestCase):
     def test_saves_profile_json_without_writing_sqlite(self):
@@ -401,6 +428,47 @@ class ScrapePlayerProfileTests(unittest.TestCase):
         self.assertFalse(goto.call_args.kwargs["retry_risk_responses"])
         failed = checkpoint.data["failed"]["profile|women|player:136712|scrape"]
         self.assertEqual(failed["meta"]["retry_after_sec"], 420)
+
+    def test_uses_custom_open_profile_page_without_guarded_goto_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            checkpoint = CheckpointStore(tmp / "checkpoint.json")
+            player = {
+                "player_id": "136712",
+                "name": "Test Player",
+                "english_name": "Test Player",
+                "profile_url": "https://results.ittf.link/index.php/profiles/players-profiles?pid=136712",
+            }
+            opened_tab = FakePage()
+            closed = []
+
+            def opener():
+                return opened_tab, lambda: closed.append(True)
+
+            with (
+                patch("scrape_profiles.guarded_goto") as goto,
+                patch("scrape_profiles.extract_profile_info", return_value=complete_profile()) as extract,
+                patch("scrape_profiles.download_player_avatar", return_value=None) as avatar,
+                patch("scrape_profiles.save_json") as save_profile_json,
+            ):
+                result = scrape_player_profile(
+                    FakePage(),
+                    str(player["profile_url"]),
+                    player,
+                    DelayConfig(0, 0, 0, 0),
+                    tmp / "profiles" / "orig",
+                    tmp / "avatars",
+                    checkpoint=checkpoint,
+                    category="women",
+                    open_profile_page=opener,
+                )
+
+        self.assertEqual(result, (complete_profile(), True))
+        goto.assert_not_called()
+        self.assertIs(extract.call_args.args[0], opened_tab)
+        self.assertIs(avatar.call_args.args[0], opened_tab)
+        self.assertEqual(closed, [True])
+        save_profile_json.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from bs4 import BeautifulSoup
 
@@ -74,6 +74,12 @@ def validate_scraped_profile(profile_data: dict[str, Any], expected_player_id: A
         if invalid:
             raise IncompleteProfileError(
                 "missing or invalid non-negative integer: " + ", ".join(f"{block}.{field}" for field in invalid)
+            )
+        if stats["matches"] == 0 and (
+            (stats.get("games") or 0) > 0 or (stats.get("points_played") or 0) > 0
+        ):
+            raise IncompleteProfileError(
+                f"inconsistent statistics: {block}.matches is 0 despite non-zero games/points"
             )
 
     # Source match totals can include records without a win/loss; do not require equality.
@@ -334,6 +340,7 @@ def scrape_player_profile(
     category: str | None = None,
     resume: bool = False,
     country_rev_map: dict[str, str] | None = None,
+    open_profile_page: Callable[[], tuple[Any, Callable[[], None] | None]] | None = None,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Scrape and validate a player profile before saving its original JSON."""
     if not profile_url:
@@ -370,32 +377,43 @@ def scrape_player_profile(
     try:
         profile_data = None
         for attempt in range(2):
-            current_url = str(getattr(page, "url", "") or "")
-            referer = current_url if current_url.startswith(BASE_URL) else None
-            guarded_goto(
-                page,
-                profile_url,
-                delay_cfg,
-                f"open profile: {player_info.get('name', player_id)}",
-                referer=referer,
-                retries=0,
-                retry_risk_responses=False,
-            )
-
-            page.wait_for_load_state("networkidle", timeout=10000)
+            active_page = page
+            cleanup: Callable[[], None] | None = None
             try:
-                profile_data = extract_profile_info(page, player_info, profile_url, country_rev_map)
+                if open_profile_page is not None:
+                    active_page, cleanup = open_profile_page()
+                else:
+                    current_url = str(getattr(page, "url", "") or "")
+                    referer = current_url if current_url.startswith(BASE_URL) else None
+                    guarded_goto(
+                        page,
+                        profile_url,
+                        delay_cfg,
+                        f"open profile: {player_info.get('name', player_id)}",
+                        referer=referer,
+                        retries=0,
+                        retry_risk_responses=False,
+                    )
+
+                try:
+                    active_page.wait_for_load_state("networkidle", timeout=10000)
+                except Exception:
+                    pass
+                profile_data = extract_profile_info(active_page, player_info, profile_url, country_rev_map)
                 validate_scraped_profile(profile_data, player_id)
+                avatar_meta = download_player_avatar(active_page, player_info, avatar_dir)
+                if avatar_meta:
+                    profile_data.update(avatar_meta)
                 break
             except IncompleteProfileError as exc:
                 if attempt == 1:
                     raise
                 logger.warning("Incomplete profile for %s (%s); retrying once", player_id, exc)
+            finally:
+                if cleanup is not None:
+                    cleanup()
 
         assert profile_data is not None
-        avatar_meta = download_player_avatar(page, player_info, avatar_dir)
-        if avatar_meta:
-            profile_data.update(avatar_meta)
 
         # Save original (English) profile to orig directory
         save_json(orig_path, profile_data)
@@ -657,7 +675,7 @@ def parse_kpi_stats(section: Any) -> dict[str, int]:
         label = _node_text(kpi.select_one("small")).lower()
         value_text = _node_text(kpi.select_one("b"))
         detail = _node_text(kpi.select_one("span"))
-        if label == "matches":
+        if label in {"matches", "matches played"}:
             stats["matches"] = parse_int(value_text)
             pair = re.search(r"([\d,]+)\s*won\s*-\s*([\d,]+)\s*lost", detail, re.IGNORECASE)
             if pair:

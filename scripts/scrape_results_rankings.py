@@ -1753,6 +1753,328 @@ def select_profiles_to_refresh(
     return selected
 
 
+def has_wr_ranking_table(page: Any) -> bool:
+    try:
+        if page.locator("table.wr-tbl").count() > 0:
+            return True
+        if page.locator("#wr").count() > 0:
+            page.locator("table.wr-tbl tbody tr").first.wait_for(timeout=5000)
+            return page.locator("table.wr-tbl").count() > 0
+        return False
+    except Exception:
+        return False
+
+
+def _find_visible_wr_profile_link(page: Any, player_id: str) -> Any | None:
+    target_id = str(player_id or "").strip()
+    if not target_id:
+        return None
+    for selector in (
+        f"table.wr-tbl tbody a.wr-pl[href*='pid={target_id}']",
+        f"table.wr-tbl tbody a[href*='pid={target_id}']",
+    ):
+        links = page.locator(selector)
+        try:
+            count = links.count()
+        except Exception:
+            continue
+        for idx in range(count):
+            candidate = links.nth(idx)
+            try:
+                href = candidate.get_attribute("href")
+                if extract_player_id_from_href(href) != target_id:
+                    continue
+                if candidate.is_visible():
+                    return candidate
+            except Exception:
+                continue
+    return None
+
+
+def _clear_wr_filters(page: Any) -> None:
+    try:
+        clear_btn = page.locator("#wr button.wr-clear").first
+        if clear_btn.count() > 0 and clear_btn.is_visible():
+            clear_btn.click()
+            page.wait_for_timeout(150)
+            return
+    except Exception:
+        pass
+    try:
+        search_input = page.locator("#wr input#wr-q").first
+        if search_input.count() > 0 and search_input.is_visible():
+            if (search_input.input_value() or "").strip():
+                search_input.fill("")
+                page.wait_for_timeout(150)
+    except Exception:
+        pass
+
+
+def _get_active_wr_client_page(page: Any) -> int | None:
+    try:
+        active = page.locator("#wr .wr-pg button.wr-pgb.is-on").first
+        if active.count() > 0:
+            val = parse_int(active.get_attribute("data-wr-p"), default=0)
+            if val > 0:
+                return val
+    except Exception:
+        pass
+    return None
+
+
+def _navigate_wr_client_page(page: Any, target_page: int) -> bool:
+    """Navigate the redesigned client-side #wr pager (zero server requests)."""
+    if target_page <= 0:
+        return False
+    if _get_active_wr_client_page(page) == target_page:
+        return True
+
+    for _ in range(5):
+        exact = page.locator(f"#wr .wr-pg button.wr-pgb[data-wr-p='{target_page}']:not([disabled])").first
+        try:
+            if exact.count() > 0 and exact.is_visible():
+                exact.scroll_into_view_if_needed()
+                exact.click()
+                page.wait_for_timeout(150)
+                if _get_active_wr_client_page(page) == target_page:
+                    return True
+                continue
+        except Exception:
+            pass
+
+        buttons = page.locator("#wr .wr-pg button.wr-pgb.wr-pgb--n[data-wr-p]:not([disabled])")
+        try:
+            count = buttons.count()
+        except Exception:
+            return False
+        current = _get_active_wr_client_page(page) or 1
+        step_candidate = None
+        step_page = None
+        for idx in range(count):
+            btn = buttons.nth(idx)
+            try:
+                if not btn.is_visible():
+                    continue
+                btn_page = parse_int(btn.get_attribute("data-wr-p"), default=0)
+                if btn_page <= 0 or btn_page == current:
+                    continue
+                if target_page > current and btn_page < target_page:
+                    if step_page is None or btn_page > step_page:
+                        step_page = btn_page
+                        step_candidate = btn
+                elif target_page < current and btn_page > target_page:
+                    if step_page is None or btn_page < step_page:
+                        step_page = btn_page
+                        step_candidate = btn
+            except Exception:
+                continue
+        if step_candidate is None:
+            return False
+        try:
+            step_candidate.scroll_into_view_if_needed()
+            step_candidate.click()
+            page.wait_for_timeout(150)
+        except Exception:
+            return False
+    return _get_active_wr_client_page(page) == target_page
+
+
+def locate_wr_profile_link(
+    page: Any,
+    player: dict[str, Any],
+    *,
+    page_size: int = 100,
+) -> Any:
+    """Locate a player's visible profile link on the client-side #wr ranking table."""
+    player_id = str(player.get("player_id") or "").strip()
+    if not player_id:
+        raise RuntimeError("Cannot locate ranking profile link without player_id")
+
+    link = _find_visible_wr_profile_link(page, player_id)
+    if link is not None:
+        return link
+
+    rank = parse_int(player.get("rank"), default=0)
+    if rank > 0 and page_size > 0:
+        _clear_wr_filters(page)
+        target_page = ((rank - 1) // page_size) + 1
+        _navigate_wr_client_page(page, target_page)
+        link = _find_visible_wr_profile_link(page, player_id)
+        if link is not None:
+            return link
+
+    search_input = page.locator("#wr input#wr-q").first
+    raw_name = normalize_space(str(player.get("english_name") or player.get("name") or ""))
+    queries: list[str] = []
+    if raw_name:
+        queries.append(raw_name)
+        first_token = raw_name.split(" ", 1)[0]
+        if first_token and first_token != raw_name:
+            queries.append(first_token)
+    for query in queries:
+        try:
+            if search_input.count() == 0 or not search_input.is_visible():
+                break
+            _clear_wr_filters(page)
+            search_input.fill(query)
+            page.wait_for_timeout(200)
+            link = _find_visible_wr_profile_link(page, player_id)
+            if link is not None:
+                return link
+        except Exception:
+            continue
+
+    raise RuntimeError(
+        f"Could not locate profile link on ranking table for {player.get('name')} ({player_id})"
+    )
+
+
+def _click_link_in_new_tab(page: Any, link: Any) -> None:
+    modifier = "Meta" if sys.platform == "darwin" else "Control"
+    try:
+        link.scroll_into_view_if_needed()
+    except Exception:
+        pass
+    try:
+        box = link.bounding_box()
+    except Exception:
+        box = None
+
+    if not box:
+        link.click(modifiers=[modifier])
+        return
+
+    target_x = box["x"] + random.uniform(box["width"] * 0.25, box["width"] * 0.75)
+    target_y = box["y"] + random.uniform(box["height"] * 0.25, box["height"] * 0.75)
+    steps = random.randint(14, 28)
+    for step in range(1, steps + 1):
+        t = step / steps
+        jitter_x = random.uniform(-1.5, 1.5)
+        jitter_y = random.uniform(-1.5, 1.5)
+        page.mouse.move(target_x * t + jitter_x, target_y * t + jitter_y)
+        time.sleep(random.uniform(0.006, 0.02))
+
+    page.keyboard.down(modifier)
+    try:
+        page.mouse.click(target_x, target_y)
+    finally:
+        page.keyboard.up(modifier)
+
+
+def open_profile_from_ranking_page(
+    page: Any,
+    player: dict[str, Any],
+    delay_cfg: DelayConfig,
+    *,
+    page_size: int = 100,
+) -> tuple[Any, Callable[[], None]]:
+    """Open a player's profile in a new tab by clicking their link on the ranking page."""
+    player_id = str(player.get("player_id") or "").strip()
+    player_name = str(player.get("name") or player_id)
+    link = locate_wr_profile_link(page, player, page_size=page_size)
+    human_sleep(
+        delay_cfg.min_request_sec,
+        delay_cfg.max_request_sec,
+        f"click profile link: {player_name}",
+    )
+
+    context = page.context
+    risk_response: Any = None
+
+    def on_response(response: Any) -> None:
+        nonlocal risk_response
+        try:
+            if getattr(response.request, "resource_type", None) != "document":
+                return
+            status = int(response.status)
+            if status in {403, 429, 503} and risk_response is None:
+                url = str(response.url)
+                if extract_player_id_from_href(url) == player_id or url.startswith(BASE_URL):
+                    risk_response = response
+        except Exception:
+            return
+
+    context.on("response", on_response)
+    profile_page: Any = None
+    closed = False
+
+    def cleanup() -> None:
+        nonlocal closed
+        if closed or profile_page is None:
+            return
+        closed = True
+        try:
+            profile_page.close()
+        except Exception:
+            pass
+
+    try:
+        with context.expect_page(timeout=20000) as new_page_info:
+            _click_link_in_new_tab(page, link)
+        profile_page = new_page_info.value
+        try:
+            profile_page.route(GOOGLE_ANALYTICS_URL, lambda route: route.abort())
+        except Exception:
+            pass
+        try:
+            profile_page.bring_to_front()
+        except Exception:
+            pass
+        try:
+            profile_page.wait_for_url(
+                lambda u: bool(u) and not str(u).startswith("about:blank"),
+                timeout=45000,
+            )
+        except Exception:
+            pass
+        try:
+            profile_page.wait_for_load_state("domcontentloaded", timeout=45000)
+        except Exception:
+            pass
+        try:
+            profile_page.wait_for_load_state("networkidle", timeout=12000)
+        except Exception:
+            pass
+    except Exception:
+        cleanup()
+        raise
+    finally:
+        try:
+            context.remove_listener("response", on_response)
+        except Exception:
+            pass
+
+    if risk_response is not None:
+        status = int(risk_response.status)
+        headers = getattr(risk_response, "headers", {}) or {}
+        retry_after_header = headers.get("retry-after")
+        retry_after = _retry_after_seconds(retry_after_header, 0) if status in {429, 503} else None
+        if status == 429 and not retry_after_header:
+            try:
+                body_text = profile_page.inner_text("body")
+                countdown = re.search(r"\b(\d+)\s*s\s+remaining\b", body_text, re.IGNORECASE)
+                if countdown:
+                    retry_after = float(countdown.group(1))
+            except Exception:
+                pass
+        reason_text = getattr(risk_response, "status_text", "") or ""
+        url = str(getattr(risk_response, "url", "") or player.get("profile_url") or "")
+        cleanup()
+        raise RiskControlTriggered(
+            f"HTTP {status}{f' {reason_text}' if reason_text else ''} while opening {url}",
+            status=status,
+            retry_after_sec=retry_after,
+        )
+
+    try:
+        raise_if_results_risk(profile_page)
+    except Exception:
+        cleanup()
+        raise
+
+    return profile_page, cleanup
+
+
 def refresh_profiles(
     page: Any,
     rankings: list[dict[str, Any]],
@@ -1766,11 +2088,22 @@ def refresh_profiles(
     avatar_dir = Path(args.avatar_dir)
     avatar_dir.mkdir(parents=True, exist_ok=True)
 
+    use_ranking_clicks = has_wr_ranking_table(page)
+    if use_ranking_clicks:
+        logger.info("Profile refresh navigation: clicking links from #wr ranking table (new tab)")
+    else:
+        logger.info("Profile refresh navigation: direct goto fallback (#wr ranking table not present)")
+
     refreshed = 0
     for idx, player in enumerate(rankings, 1):
         if not player.get("profile_url") or not player.get("player_id"):
             continue
         logger.info("[%d/%d] Refresh profile: %s (%s)", idx, len(rankings), player.get("name"), player.get("player_id"))
+        opener = (
+            (lambda target=player: open_profile_from_ranking_page(page, target, delay_cfg))
+            if use_ranking_clicks
+            else None
+        )
         profile_data, scraped_now = scrape_player_profile(
             page,
             str(player["profile_url"]),
@@ -1781,6 +2114,7 @@ def refresh_profiles(
             checkpoint=checkpoint,
             category=args.category,
             resume=bool(getattr(args, 'resume', False)),
+            open_profile_page=opener,
         )
         if profile_data is None:
             raise RuntimeError(f"profile scrape failed for {player.get('name')} ({player.get('player_id')})")

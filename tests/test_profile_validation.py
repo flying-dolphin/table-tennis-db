@@ -124,6 +124,18 @@ class ProfileValidationTests(unittest.TestCase):
         data["career_stats"]["matches"] += 1
         validate_scraped_profile(data, "121411")
 
+    def test_zero_matches_with_nonzero_games_or_points_is_rejected(self):
+        for block in ("career_stats", "current_year_stats"):
+            with self.subTest(block=block):
+                data = complete_profile()
+                data[block]["matches"] = 0
+                data[block]["wins"] = 0
+                data[block]["loses"] = 0
+                data[block]["games"] = 222
+                data[block]["points_played"] = 4017
+                with self.assertRaisesRegex(IncompleteProfileError, f"{block}\\.matches"):
+                    validate_scraped_profile(data, "121411")
+
     def test_recent_match_count_must_match_source(self):
         data = complete_profile()
         data["recent_matches_count"] = 6
