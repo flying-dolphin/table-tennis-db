@@ -1,0 +1,1261 @@
+[
+  {
+    "日期": "11月29日",
+    "场次": "第01节",
+    "时间": "10:00",
+    "赛事": [
+      "10:00 开幕式",
+      "11:00 混合团体第一阶段G1组比赛（1、3号台）",
+      "11:00 混合团体第一阶段G2组比赛（2、4号台）",
+      "13:00 混合团体第一阶段G1组比赛（1、4号台）",
+      "13:00 混合团体第一阶段G2组比赛（2、3号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "Opening Ceremony",
+        "table_numbers": [],
+        "start_time": "10:00",
+        "activity_type": "opening_ceremony"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          3
+        ],
+        "start_time": "11:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          4
+        ],
+        "start_time": "11:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "13:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "13:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 1,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "11月29日",
+    "场次": "第02节",
+    "时间": "17:30",
+    "赛事": [
+      "17:30 混合团体第一阶段G1组比赛（1、3号台）",
+      "17:30 混合团体第一阶段G2组比赛（2、4号台）",
+      "19:30 混合团体第一阶段G1组比赛（1、4号台）",
+      "19:30 混合团体第一阶段G2组比赛（2、3号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          3
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          4
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 2,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "11月30日",
+    "场次": "第03节",
+    "时间": "10:00",
+    "赛事": [
+      "10:00 混合团体第一阶段G1组比赛（1、3号台）",
+      "10:00 混合团体第一阶段G2组比赛（2、4号台）",
+      "12:00 混合团体第一阶段G1组比赛（1、3号台）",
+      "12:00 混合团体第一阶段G2组比赛（2、4号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          3
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          4
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          3
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          4
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 3,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "11月30日",
+    "场次": "第04节",
+    "时间": "17:30",
+    "赛事": [
+      "17:30 混合团体第一阶段G1组比赛（1、4号台）",
+      "17:30 混合团体第一阶段G2组比赛（2、3号台）",
+      "19:30 混合团体第一阶段G2组比赛（1、2号台）",
+      "19:30 混合团体第一阶段G1组比赛（3、4号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          1,
+          2
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          3,
+          4
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 4,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月1日",
+    "场次": "第05节",
+    "时间": "10:00",
+    "赛事": [
+      "10:00 混合团体第一阶段G1组比赛（1、2号台）",
+      "10:00 混合团体第一阶段G2组比赛（3、4号台）",
+      "12:00 混合团体第一阶段G2组比赛（1、4号台）",
+      "12:00 混合团体第一阶段G1组比赛（2、3号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          2
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          3,
+          4
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 5,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月1日",
+    "场次": "第06节",
+    "时间": "17:30",
+    "赛事": [
+      "17:30 混合团体第一阶段G1组比赛（1、4号台）",
+      "17:30 混合团体第一阶段G2组比赛（2、3号台）",
+      "19:30 混合团体第一阶段G1组比赛（1、4号台）",
+      "19:30 混合团体第一阶段G2组比赛（2、3号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 6,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月2日",
+    "场次": "第07节",
+    "时间": "10:00",
+    "赛事": [
+      "10:00 混合团体第一阶段G1组比赛（1、2号台）",
+      "10:00 混合团体第一阶段G2组比赛（3、4号台）",
+      "12:00 混合团体第一阶段G1组比赛（1、4号台）",
+      "12:00 混合团体第一阶段G2组比赛（2、3号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          2
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          3,
+          4
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 7,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月2日",
+    "场次": "第08节",
+    "时间": "17:30",
+    "赛事": [
+      "17:30 混合团体第一阶段G1组比赛（1、3号台）",
+      "17:30 混合团体第一阶段G2组比赛（2、4号台）",
+      "19:30 混合团体第一阶段G1组比赛（1、3号台）",
+      "19:30 混合团体第一阶段G2组比赛（2、4号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          3
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          4
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          3
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          4
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 1,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 8,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月3日",
+    "场次": "第09节",
+    "时间": "10:00",
+    "赛事": [
+      "10:00 混合团体第一阶段G1组比赛（1、4号台）",
+      "10:00 混合团体第一阶段G2组比赛（2、3号台）",
+      "12:00 混合团体第一阶段G1组比赛（1、2号台）",
+      "12:00 混合团体第一阶段G2组比赛（3、4号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          2
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          3,
+          4
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 9,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月3日",
+    "场次": "第10节",
+    "时间": "17:30",
+    "赛事": [
+      "17:30 混合团体第一阶段G1组比赛（1、4号台）",
+      "17:30 混合团体第一阶段G2组比赛（2、3号台）",
+      "19:30 混合团体第一阶段G1组比赛（1、4号台）",
+      "19:30 混合团体第一阶段G2组比赛（2、3号台）"
+    ],
+    "球台": "1、2、3、4号台",
+    "球台数": 4,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          4
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 10,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月4日",
+    "场次": "第11节",
+    "时间": "10:00",
+    "赛事": [
+      "10:00 混合团体第一阶段G1组比赛（1、2号台）",
+      "10:00 混合团体第一阶段G2组比赛（3号台）",
+      "12:00 混合团体第一阶段G1组比赛（1号台）",
+      "12:00 混合团体第一阶段G2组比赛（2、3号台）"
+    ],
+    "球台": "1、2、3号台",
+    "球台数": 3,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          2
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          3
+        ],
+        "start_time": "10:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      },
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 11,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月4日",
+    "场次": "第12节",
+    "时间": "17:30",
+    "赛事": [
+      "17:30 混合团体第一阶段G2组比赛（1、2号台）",
+      "19:30 混合团体第一阶段G1组比赛（1、2号台）"
+    ],
+    "球台": "1、2号台",
+    "球台数": 2,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "G2 | Stage 1",
+        "table_numbers": [
+          1,
+          2
+        ],
+        "start_time": "17:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G2"
+      },
+      {
+        "source_text": "G1 | Stage 1",
+        "table_numbers": [
+          1,
+          2
+        ],
+        "start_time": "19:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 1",
+        "stage_code": "MAIN_STAGE1",
+        "round_code": "RR",
+        "group_code": "G1"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 12,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月5日",
+    "场次": "第13节",
+    "时间": "09:30",
+    "赛事": [
+      "09:30 混合团体第二阶段第5-8名排位赛（1号台）",
+      "09:30 混合团体第二阶段第13-16名排位赛（2、3号台）",
+      "11:30 混合团体第二阶段半决赛（1号台）",
+      "12:00 混合团体第二阶段第9-12名排位赛（2、3号台）",
+      "14:00 混合团体第二阶段第5-8名排位赛（2号台）"
+    ],
+    "球台": "1、2、3号台",
+    "球台数": 3,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "5-8 Pos | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "09:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          5,
+          8
+        ]
+      },
+      {
+        "source_text": "13-16 Pos | Stage 2",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "09:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          13,
+          16
+        ]
+      },
+      {
+        "source_text": "SF | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "11:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "MAIN_DRAW",
+        "round_code": "SF"
+      },
+      {
+        "source_text": "9-12 Pos | Stage 2",
+        "table_numbers": [
+          2,
+          3
+        ],
+        "start_time": "12:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          9,
+          12
+        ]
+      },
+      {
+        "source_text": "5-8 Pos | Stage 2",
+        "table_numbers": [
+          2
+        ],
+        "start_time": "14:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          5,
+          8
+        ]
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 13,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月5日",
+    "场次": "第14节",
+    "时间": "18:00",
+    "赛事": [
+      "18:00 混合团体第二阶段半决赛（1号台）",
+      "18:30 混合团体第二阶段第15-16名排位赛（2号台）",
+      "20:30 混合团体第二阶段第11-12名排位赛（1号台）",
+      "20:30 混合团体第二阶段第13-14名排位赛（2号台）"
+    ],
+    "球台": "1、2号台",
+    "球台数": 2,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "SF | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "18:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "MAIN_DRAW",
+        "round_code": "SF"
+      },
+      {
+        "source_text": "15-16 Pos | Stage 2",
+        "table_numbers": [
+          2
+        ],
+        "start_time": "18:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          15,
+          16
+        ]
+      },
+      {
+        "source_text": "11-12 Pos | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "20:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          11,
+          12
+        ]
+      },
+      {
+        "source_text": "13-14 Pos | Stage 2",
+        "table_numbers": [
+          2
+        ],
+        "start_time": "20:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          13,
+          14
+        ]
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 14,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月6日",
+    "场次": "第15节",
+    "时间": "09:30",
+    "赛事": [
+      "09:30 混合团体第二阶段第9-10名排位赛（1号台）",
+      "11:30 混合团体第二阶段第5-6名排位赛（1号台）",
+      "13:30 混合团体第二阶段第3-4名排位赛（1号台）"
+    ],
+    "球台": "1号台",
+    "球台数": 1,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "9-10 Pos | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "09:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          9,
+          10
+        ]
+      },
+      {
+        "source_text": "5-6 Pos | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "11:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          5,
+          6
+        ]
+      },
+      {
+        "source_text": "3-4 Pos. | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "13:30",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          3,
+          4
+        ]
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 15,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  },
+  {
+    "日期": "12月6日",
+    "场次": "第16节",
+    "时间": "18:00",
+    "赛事": [
+      "18:00 混合团体第二阶段第7-8名排位赛（1号台）",
+      "20:00 混合团体第二阶段决赛（1号台）"
+    ],
+    "球台": "1号台",
+    "球台数": 1,
+    "场馆": "",
+    "_parsed": [
+      {
+        "source_text": "7-8 Pos | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "18:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "POSITION_DRAW",
+        "round_code": "UNKNOWN",
+        "position_range": [
+          7,
+          8
+        ]
+      },
+      {
+        "source_text": "Final | Stage 2",
+        "table_numbers": [
+          1
+        ],
+        "start_time": "20:00",
+        "sub_event_code": "XT",
+        "activity_type": "competition",
+        "source_stage": "Stage 2",
+        "stage_code": "MAIN_DRAW",
+        "round_code": "F"
+      }
+    ],
+    "_source": {
+      "file": "data/2026_XTWC_Schedule_final_neutral.pdf",
+      "sha256": "d3ae8bb7b80cb155fff5b8b13217a7718967151593804fb630310a978e449c6a",
+      "page": 2,
+      "time_zone": "Asia/Shanghai",
+      "document_modified_at": "2026-10-19T18:51:08+00:00",
+      "session_number": 16,
+      "note": "时间为成都当地时间（Asia/Shanghai）。PDF未注明结束时间及具体场馆，不作推测。G1/G2和Stage 1/Stage 2按原文保留，不推测组内轮次。排位赛保留名次范围，未明示轮次记为UNKNOWN。每天两节之间均标有BREAK，但未给出起止时间，故不生成带时间的休息条目。文件名暂用赛事简称；现有导入脚本要求数字event_id文件名，正式导入前需确认赛事ID并重命名。"
+    }
+  }
+]
