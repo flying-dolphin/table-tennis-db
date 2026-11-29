@@ -72,6 +72,7 @@ STATUS_MAP = {
     "start list": "scheduled",
     "intermediate": "live",
     "live": "live",
+    "running": "live",
     "displayed": "completed",
     "official": "completed",
     "completed": "completed",
@@ -463,6 +464,22 @@ def load_player_ids(cursor: sqlite3.Cursor, if_ids: set[int]) -> dict[int, int]:
     return {int(row[0]): int(row[0]) for row in rows}
 
 
+def _roster_name_variants(player_name: str) -> list[str]:
+    normalized = " ".join(player_name.strip().upper().split())
+    if not normalized:
+        return []
+    variants = [normalized]
+    parts = normalized.split(" ")
+    if len(parts) >= 2:
+        for candidate in (
+            " ".join([parts[-1], *parts[:-1]]),
+            " ".join([*parts[1:], parts[0]]),
+        ):
+            if candidate not in variants:
+                variants.append(candidate)
+    return variants
+
+
 def load_event_roster_player_ids(
     cursor: sqlite3.Cursor, event_id: int
 ) -> dict[tuple[str, str], int]:
@@ -494,9 +511,24 @@ def load_event_roster_player_ids(
         (event_id,),
     ).fetchall()
     roster: dict[tuple[str, str], int] = {}
+    ambiguous: set[tuple[str, str]] = set()
     for team_code, player_name, player_id in rows:
-        if team_code and player_name:
-            roster[(str(team_code).strip().upper(), str(player_name).strip().upper())] = int(player_id)
+        if not team_code or not player_name:
+            continue
+        team = str(team_code).strip().upper()
+        pid = int(player_id)
+        for idx, variant in enumerate(_roster_name_variants(str(player_name))):
+            key = (team, variant)
+            if idx == 0:
+                roster[key] = pid
+                ambiguous.discard(key)
+            elif key not in ambiguous:
+                existing = roster.get(key)
+                if existing is None:
+                    roster[key] = pid
+                elif existing != pid:
+                    roster.pop(key, None)
+                    ambiguous.add(key)
     return roster
 
 
@@ -508,4 +540,9 @@ def resolve_roster_player_id(
     """Look up a single rubber player's id within a tie roster (see above)."""
     if not roster or not team_code or not player_name:
         return None
-    return roster.get((team_code.strip().upper(), player_name.strip().upper()))
+    team = team_code.strip().upper()
+    for variant in _roster_name_variants(player_name):
+        matched = roster.get((team, variant))
+        if matched is not None:
+            return matched
+    return None

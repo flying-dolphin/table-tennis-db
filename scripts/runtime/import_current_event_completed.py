@@ -480,6 +480,7 @@ def replace_match_children(
     side_a: dict,
     side_b: dict,
     roster: dict[tuple[str, str], int],
+    player_ids: dict[int, int] | None = None,
 ) -> None:
     cursor.execute(
         """
@@ -494,6 +495,7 @@ def replace_match_children(
     )
     cursor.execute("DELETE FROM current_event_match_sides WHERE current_match_id = ?", (current_match_id,))
 
+    known_player_ids = player_ids or {}
     for side_no, side in ((1, side_a), (2, side_b)):
         cursor.execute(
             """
@@ -504,13 +506,26 @@ def replace_match_children(
             (current_match_id, side_no, side["team_code"], 1 if side["is_winner"] else 0),
         )
         current_match_side_id = int(cursor.lastrowid)
-        # The completed-results scrape only gives names; resolve player_id from
-        # the tie roster (whose ids came from the source's if_id), scoped to
-        # this side's team so a name can't collide with a global namesake.
-        names = split_rubber_player_names(side["player_name"]) or [side["player_name"]]
-        for player_order, name in enumerate(names, start=1):
+        # Prefer explicit source player_id when available (validated against players);
+        # otherwise resolve from the tie roster scoped to this side's team.
+        explicit_players = side.get("players")
+        if isinstance(explicit_players, list) and explicit_players:
+            player_entries = explicit_players
+        else:
+            names = split_rubber_player_names(side["player_name"]) or [side["player_name"]]
+            player_entries = [
+                {"name": name, "player_id": None, "country": side["player_country"]}
+                for name in names
+                if name
+            ]
+        for player_order, entry in enumerate(player_entries, start=1):
+            name = (entry.get("name") or "").strip() if isinstance(entry, dict) else ""
             if not name:
                 continue
+            direct_id = shared.int_or_none(entry.get("player_id")) if isinstance(entry, dict) else None
+            resolved_id = known_player_ids.get(direct_id) if direct_id is not None else None
+            if resolved_id is None:
+                resolved_id = shared.resolve_roster_player_id(roster, side["team_code"], name)
             cursor.execute(
                 """
                 INSERT INTO current_event_match_side_players (
@@ -520,9 +535,9 @@ def replace_match_children(
                 (
                     current_match_side_id,
                     player_order,
-                    shared.resolve_roster_player_id(roster, side["team_code"], name),
+                    resolved_id,
                     name,
-                    side["player_country"],
+                    (entry.get("country") if isinstance(entry, dict) else None) or side["player_country"],
                 ),
             )
 
@@ -570,22 +585,29 @@ def upsert_completed_rubber(
     game: dict,
     game_order: int,
     roster: dict[tuple[str, str], int],
+    player_ids: dict[int, int] | None = None,
 ) -> None:
     external_match_code = f"{tie_row['external_match_code']}::R{game_order}"
     player_a_name = (game.get("player1") or "").strip() if team1_is_side_a else (game.get("player2") or "").strip()
     player_b_name = (game.get("player2") or "").strip() if team1_is_side_a else (game.get("player1") or "").strip()
+    players_a = game.get("players1") if team1_is_side_a else game.get("players2")
+    players_b = game.get("players2") if team1_is_side_a else game.get("players1")
     raw_game_score = (game.get("gameScore") or "").strip()
     game_forfeit_marker = (game.get("forfeit_marker") or "").strip() or None
     match_score, winner_side = build_score_a_perspective(
         raw_game_score, game_forfeit_marker, None, team1_is_side_a
     )
-    set_scores = (game.get("setScores") or "").strip()
-    if not team1_is_side_a and set_scores:
+    set_scores_parts = [
+        p.strip()
+        for p in (game.get("setScores") or "").split(",")
+        if p.strip() and not re.fullmatch(r"0\s*[-:]\s*0", p.strip())
+    ]
+    if not team1_is_side_a and set_scores_parts:
         flipped = []
-        for part in [p.strip() for p in set_scores.split(",") if p.strip()]:
+        for part in set_scores_parts:
             parsed = parse_score_pair(part)
             flipped.append(f"{parsed[1]}-{parsed[0]}" if parsed else part)
-        set_scores = ",".join(flipped)
+        set_scores_parts = flipped
 
     existing = cursor.execute(
         """
@@ -614,7 +636,7 @@ def upsert_completed_rubber(
         "Completed",
         tie_row["source_schedule_status"],
         match_score,
-        json.dumps([part.strip() for part in set_scores.split(",") if part.strip()], ensure_ascii=False),
+        json.dumps(set_scores_parts, ensure_ascii=False),
         winner_side,
         None,
         json.dumps(game, ensure_ascii=False),
@@ -653,16 +675,18 @@ def upsert_completed_rubber(
     side_a = {
         "team_code": side_a_team_code,
         "player_name": player_a_name,
+        "players": players_a,
         "player_country": side_a_team_code,
         "is_winner": winner_side == "A",
     }
     side_b = {
         "team_code": side_b_team_code,
         "player_name": player_b_name,
+        "players": players_b,
         "player_country": side_b_team_code,
         "is_winner": winner_side == "B",
     }
-    replace_match_children(cursor, current_match_id, side_a, side_b, roster)
+    replace_match_children(cursor, current_match_id, side_a, side_b, roster, player_ids=player_ids)
 
 
 def main() -> int:

@@ -82,6 +82,9 @@ def resolve_winner_side(status: str, raw_winner_side: str | None, score: str | N
 
 def parse_live_sub_event(item: dict) -> str | None:
     raw = (item.get("sub_event") or "").strip()
+    upper = raw.upper()
+    if upper in TEAM_SUB_EVENTS or upper in INDIVIDUAL_SUB_EVENTS:
+        return upper
     code = legacy.SUB_EVENT_MAP.get(raw)
     if code:
         return code
@@ -90,11 +93,11 @@ def parse_live_sub_event(item: dict) -> str | None:
     for label, code in legacy.SUB_EVENT_MAP.items():
         if name.startswith(label.lower()):
             return code
-    if name.startswith("men's teams"):
+    if name.startswith("men's team"):
         return "MT"
-    if name.startswith("women's teams"):
+    if name.startswith("women's team"):
         return "WT"
-    if name.startswith("mixed teams"):
+    if name.startswith("mixed team"):
         return "XT"
     return None
 
@@ -102,11 +105,11 @@ def parse_live_sub_event(item: dict) -> str | None:
 def parse_live_sub_event_prefix(item: dict) -> str | None:
     for key in ("sub_event_name", "raw_title"):
         name = (item.get(key) or "").strip().lower()
-        if name.startswith("men's teams"):
+        if name.startswith("men's team"):
             return "MT"
-        if name.startswith("women's teams"):
+        if name.startswith("women's team"):
             return "WT"
-        if name.startswith("mixed teams"):
+        if name.startswith("mixed team"):
             return "XT"
     return None
 
@@ -971,7 +974,8 @@ def upsert_live_rubber(
 ) -> None:
     external_match_code = f"{tie_row['external_match_code']}::R{rubber_order}"
     winner_side = infer_winner_side(individual_match.get("match_score"))
-    status = resolve_live_status(live_match.get("source_status"))
+    rubber_source_status = individual_match.get("source_status") or live_match.get("source_status")
+    status = resolve_live_status(rubber_source_status)
     roster_by_name = build_roster_country_map(cursor, int(tie_row["current_team_tie_id"]))
     roster_player_ids = legacy.load_event_roster_player_ids(cursor, event_id)
     sides = live_match.get("sides") if isinstance(live_match.get("sides"), list) else []
@@ -985,7 +989,7 @@ def upsert_live_rubber(
         (event_id, external_match_code),
     ).fetchone()
 
-    if existing and should_preserve_official_final_result(existing, status, live_match.get("source_status")):
+    if existing and should_preserve_official_final_result(existing, status, rubber_source_status):
         return
 
     values = (
@@ -1012,7 +1016,7 @@ def upsert_live_rubber(
             rubber_order,
         ),
         status,
-        live_match.get("source_status"),
+        rubber_source_status,
         tie_row["source_schedule_status"],
         individual_match.get("match_score"),
         json.dumps(individual_match.get("games") or [], ensure_ascii=False),
@@ -1055,13 +1059,15 @@ def upsert_live_rubber(
     side_a = {
         "team_code": side_a_team_code,
         "player_name": individual_match.get("player_a"),
-        "player_country": infer_player_country(individual_match.get("player_a") or "", roster_by_name),
+        "players": individual_match.get("players_a") or None,
+        "player_country": infer_player_country(individual_match.get("player_a") or "", roster_by_name) or side_a_team_code,
         "is_winner": winner_side == "A",
     }
     side_b = {
         "team_code": side_b_team_code,
         "player_name": individual_match.get("player_b"),
-        "player_country": infer_player_country(individual_match.get("player_b") or "", roster_by_name),
+        "players": individual_match.get("players_b") or None,
+        "player_country": infer_player_country(individual_match.get("player_b") or "", roster_by_name) or side_b_team_code,
         "is_winner": winner_side == "B",
     }
     replace_match_children(cursor, current_match_id, side_a, side_b, roster_player_ids)

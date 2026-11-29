@@ -8,7 +8,12 @@ RUNTIME_DIR = Path(__file__).resolve().parent
 if str(RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(RUNTIME_DIR))
 
-from import_current_event_official_results import upsert_official_individual_match
+from import_current_event_official_results import (
+    official_match_score,
+    parse_rubber,
+    upsert_official_individual_match,
+)
+from import_current_event_completed import upsert_completed_rubber
 
 
 SCHEMA = """
@@ -142,6 +147,115 @@ class ImportCurrentEventOfficialResultsTests(unittest.TestCase):
         )
         self.assertEqual(1001, resolved["LEFT Player"])
         self.assertIsNone(resolved["RIGHT Player"])
+
+    def test_official_match_score_prefers_summary_for_mixed_team_only(self):
+        xt_card = {
+            "documentCode": "TTEXTEAM--------------GP0100060000--------",
+            "subEventName": "Mixed Teams",
+            "resultOverallScores": "1-1",
+            "overallScores": "3-2",
+            "teamMatchScoresSummary": "8-6",
+            "teamParentData": {"extended_info": {"final_result": [{"value": "3-2"}]}},
+        }
+        self.assertEqual("8-6", official_match_score(xt_card))
+
+        mt_card = {
+            "documentCode": "TTEMTEAM--------------QFNL00020000--------",
+            "subEventName": "Men's Teams",
+            "resultOverallScores": "0-5",
+            "overallScores": "3-1",
+            "teamMatchScoresSummary": "0",
+            "teamParentData": {"extended_info": {"final_result": [{"value": "3-1"}]}},
+        }
+        self.assertEqual("3-1", official_match_score(mt_card))
+
+    def test_mixed_team_rubber_cleans_zero_games_and_keeps_player_ids(self):
+        rubber = parse_rubber(
+            {
+                "documentCode": "TTEXTEAM--------------GP0100060005--------",
+                "subEventName": "Mixed Teams",
+                "overallScores": "1-1",
+                "resultOverallScores": "1-1",
+                "resultsGameScores": "15-17,11-8,0-0",
+                "competitiors": [
+                    {
+                        "competitiorName": "LAM Siu Hang / CHAN Baldwin",
+                        "competitiorOrg": "HKG",
+                        "players": [
+                            {"playerId": "2001", "playerName": "LAM Siu Hang", "playerOrgCode": "HKG"},
+                            {"playerId": "2002", "playerName": "CHAN Baldwin", "playerOrgCode": "HKG"},
+                        ],
+                    },
+                    {
+                        "competitiorName": "Mattias KARLSSON / Anton KALLBERG",
+                        "competitiorOrg": "SWE",
+                        "players": [
+                            {"playerId": "3001", "playerName": "Mattias KARLSSON", "playerOrgCode": "SWE"},
+                            {"playerId": "3002", "playerName": "Anton KALLBERG", "playerOrgCode": "SWE"},
+                        ],
+                    },
+                ],
+            }
+        )
+        self.assertIsNotNone(rubber)
+        self.assertEqual(rubber["setScores"], "15-17,11-8")
+        self.assertEqual(rubber["gameScore"], "1-1")
+        self.assertEqual([p["player_id"] for p in rubber["players1"]], [2001, 2002])
+
+        self.conn.executescript(
+            """
+            CREATE TABLE current_event_team_tie_sides (
+                current_team_tie_side_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                current_team_tie_id INTEGER NOT NULL,
+                side_no INTEGER NOT NULL,
+                team_code TEXT
+            );
+            INSERT INTO current_event_team_ties (current_team_tie_id, event_id, sub_event_type_code)
+            VALUES (1, 3378, 'XT');
+            INSERT INTO current_event_team_tie_sides (current_team_tie_id, side_no, team_code)
+            VALUES (1, 1, 'HKG'), (1, 2, 'SWE');
+            """
+        )
+        tie_row = {
+            "current_team_tie_id": 1,
+            "sub_event_type_code": "XT",
+            "stage_label": "Preliminary",
+            "stage_code": "PRELIMINARY",
+            "round_label": "GP01",
+            "round_code": "G1",
+            "group_code": "GP01",
+            "external_match_code": "TTEXTEAM--------------GP0100060000",
+            "scheduled_local_at": "2026-11-29T13:00:00",
+            "scheduled_utc_at": "2026-11-29T05:00:00+00:00",
+            "table_no": "T01",
+            "session_label": "Match 6",
+            "source_schedule_status": "Official",
+        }
+        upsert_completed_rubber(
+            self.conn.cursor(),
+            event_id=3378,
+            tie_row=tie_row,
+            team1_is_side_a=True,
+            game=rubber,
+            game_order=5,
+            roster={},
+            player_ids={2001: 2001, 3001: 3001},
+        )
+        match = self.conn.execute("SELECT * FROM current_event_matches").fetchone()
+        self.assertEqual(match["sub_event_type_code"], "XT")
+        self.assertEqual(match["match_score"], "1-1")
+        self.assertEqual(match["games"], '["15-17", "11-8"]')
+        self.assertIsNone(match["winner_side"])
+
+        resolved = dict(
+            self.conn.execute(
+                "SELECT player_name, player_id FROM current_event_match_side_players"
+            ).fetchall()
+        )
+        self.assertEqual(resolved["LAM Siu Hang"], 2001)
+        self.assertIsNone(resolved["CHAN Baldwin"])
+        self.assertEqual(resolved["Mattias KARLSSON"], 3001)
+        self.assertIsNone(resolved["Anton KALLBERG"])
 
 
 if __name__ == "__main__":

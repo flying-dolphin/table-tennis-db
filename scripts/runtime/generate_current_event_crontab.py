@@ -468,7 +468,7 @@ def build_jobs(event: Event, schedule: list[SessionDay], target_time_zone: str) 
             range_jobs.extend(
                 build_window_refresh_jobs(
                     session_start,
-                    step=timedelta(minutes=10),
+                    step=timedelta(minutes=5),
                     duration=SESSION_REFRESH_DURATION,
                     sources={"live"},
                     label=f"{session_label}-refresh-window",

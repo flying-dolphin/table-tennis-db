@@ -294,7 +294,7 @@ class GenerateCurrentEventCrontabTests(unittest.TestCase):
 
         self.assertEqual(1, len(refresh_jobs))
         self.assertIn(("live",), range_lines)
-        self.assertTrue(range_lines[("live",)].startswith("0,10,20,30,40,50 1-6 2 7 * "))
+        self.assertTrue(range_lines[("live",)].startswith("0,5,10,15,20,25,30,35,40,45,50,55 1-6 2 7 * "))
         self.assertNotIn("completed", set().union(*(job.sources for job in refresh_jobs)))
 
     def test_brackets_run_hourly_within_a_seven_hour_window(self):

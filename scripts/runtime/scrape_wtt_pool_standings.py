@@ -113,6 +113,12 @@ def normalize_team_row(row: dict[str, Any]) -> dict[str, Any]:
     competitor = row.get("Competitor") or {}
     composition = competitor.get("Composition") or {}
     athletes = composition.get("Athlete") or []
+    games_won = row.get("GamesWon")
+    if games_won is None:
+        games_won = row.get("WonGames")
+    games_lost = row.get("GamesLost")
+    if games_lost is None:
+        games_lost = row.get("LostGames")
 
     return {
         "group": row.get("Group"),
@@ -131,8 +137,8 @@ def normalize_team_row(row: dict[str, Any]) -> dict[str, Any]:
         "diff": row.get("Diff"),
         "ratio": row.get("Ratio"),
         "games_played": row.get("GamesPlayed"),
-        "games_won": row.get("GamesWon"),
-        "games_lost": row.get("GamesLost"),
+        "games_won": games_won,
+        "games_lost": games_lost,
         "tie_ratio": row.get("TieRatio"),
         "result_type": row.get("ResultType"),
         "irm": row.get("Irm"),
@@ -211,6 +217,8 @@ def classify_team_code(document_code: str | None) -> str | None:
         return "MTEAM"
     if code.startswith("TTEWTEAM"):
         return "WTEAM"
+    if code.startswith("TTEXTEAM"):
+        return "XTEAM"
     return None
 
 

@@ -217,6 +217,7 @@ def unit_status_priority(unit: dict) -> int:
         "intermediate": 50,
         "in progress": 50,
         "live": 50,
+        "running": 50,
         "start list": 40,
         "scheduled": 30,
     }
@@ -386,6 +387,7 @@ def normalize_live_result_item(item: dict, schedule_unit_index: dict[str, dict])
         "games": games,
         "winner_side": winner_side,
         "sides": sides,
+        "individual_matches": extract_team_individual_matches(payload),
         "raw_result": item,
         "raw_match_card": match_card or None,
     }
@@ -596,7 +598,141 @@ def scrape_official_results_only(
     return summary
 
 
+def extract_team_match_scores_summary(payload: dict) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    value = payload.get("teamMatchScoresSummary")
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not re.fullmatch(r"\d+\s*-\s*\d+", cleaned):
+        return None
+    doc_code = (payload.get("documentCode") or "").strip().upper()
+    sub_name = (payload.get("subEventName") or "").strip().lower()
+    if doc_code.startswith("TTEXTEAM") or sub_name in {"mixed teams", "mixed team"}:
+        return cleaned
+    return None
+
+
+def clean_rubber_games(value) -> list[str]:
+    return [g for g in normalize_games(value) if not re.fullmatch(r"0\s*[-:]\s*0", g)]
+
+
+def _field(mapping: dict, *keys: str):
+    if not isinstance(mapping, dict):
+        return None
+    for key in keys:
+        if key in mapping and mapping[key] is not None:
+            return mapping[key]
+    return None
+
+
+def _extract_rubber_side_players(competitor: dict) -> list[dict]:
+    raw_players = _field(competitor, "players", "Players")
+    if not isinstance(raw_players, list):
+        return []
+    fallback_org = _field(competitor, "competitiorOrg", "CompetitiorOrg", "competitorOrg", "CompetitorOrg")
+    players: list[dict] = []
+    for player in raw_players:
+        if not isinstance(player, dict):
+            continue
+        name = (_field(player, "playerName", "PlayerName", "name", "Name") or "").strip()
+        if not name:
+            continue
+        players.append(
+            {
+                "name": name,
+                "player_id": _field(player, "playerId", "PlayerId", "player_id"),
+                "country": _field(player, "playerOrgCode", "PlayerOrgCode", "organization", "Organization") or fallback_org,
+            }
+        )
+    return players
+
+
+def _pick_rubber_score(mr: dict, source_status: str | None) -> str | None:
+    overall_raw = _field(mr, "overallScores", "OverallScores")
+    result_raw = _field(mr, "resultOverallScores", "ResultOverallScores")
+    overall = overall_raw.strip() if isinstance(overall_raw, str) and overall_raw.strip() else None
+    result = result_raw.strip() if isinstance(result_raw, str) and result_raw.strip() else None
+
+    overall_pair = parse_score_pair(overall)
+    result_pair = parse_score_pair(result)
+    if overall_pair and result_pair:
+        overall_total = overall_pair[0] + overall_pair[1]
+        result_total = result_pair[0] + result_pair[1]
+        if overall_total != result_total:
+            return overall if overall_total > result_total else result
+        return result if (source_status or "").upper() == "OFFICIAL" else overall
+    if overall_pair:
+        return overall
+    if result_pair:
+        return result
+
+    for key in (
+        "overallScores",
+        "OverallScores",
+        "resultOverallScores",
+        "ResultOverallScores",
+        "result",
+        "Result",
+        "score",
+        "Score",
+    ):
+        raw = mr.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
+def extract_team_individual_matches(payload: dict) -> list[dict]:
+    if not isinstance(payload, dict):
+        return []
+    team_parent = _field(payload, "teamParentData", "TeamParentData") or {}
+    extended_info = _field(team_parent, "extended_info", "ExtendedInfo") or {}
+    matches = _field(extended_info, "matches", "Matches") or []
+    if not isinstance(matches, list):
+        return []
+    extracted: list[dict] = []
+    for entry in matches:
+        if not isinstance(entry, dict):
+            continue
+        mr = _field(entry, "match_result", "MatchResult")
+        if not isinstance(mr, dict):
+            continue
+        competitors = _field(mr, "competitiors", "Competitiors", "competitors", "Competitors") or []
+        if not isinstance(competitors, list) or len(competitors) < 2:
+            continue
+        left = competitors[0] if isinstance(competitors[0], dict) else {}
+        right = competitors[1] if isinstance(competitors[1], dict) else {}
+        player_a = (_field(left, "competitiorName", "CompetitiorName", "competitorName", "CompetitorName") or "").strip()
+        player_b = (_field(right, "competitiorName", "CompetitiorName", "competitorName", "CompetitorName") or "").strip()
+        if not player_a or not player_b:
+            continue
+        raw_status = _field(mr, "resultStatus", "ResultStatus")
+        source_status = raw_status.strip() if isinstance(raw_status, str) and raw_status.strip() else None
+        rubber_score = _pick_rubber_score(mr, source_status)
+        results_games = clean_rubber_games(_field(mr, "resultsGameScores", "ResultsGameScores"))
+        live_games = clean_rubber_games(_field(mr, "gameScores", "GameScores"))
+        games = live_games if len(live_games) > len(results_games) else results_games
+        extracted.append(
+            {
+                "match_code": normalize_match_code(_field(mr, "documentCode", "DocumentCode")),
+                "source_status": source_status,
+                "player_a": player_a,
+                "player_b": player_b,
+                "players_a": _extract_rubber_side_players(left),
+                "players_b": _extract_rubber_side_players(right),
+                "match_score": rubber_score,
+                "games": games,
+            }
+        )
+    return extracted
+
+
 def extract_match_score(payload: dict) -> str | None:
+    mixed_team_summary = extract_team_match_scores_summary(payload)
+    if mixed_team_summary:
+        return mixed_team_summary
     for key in ("overallScores", "resultOverallScores", "result", "score", "finalScore"):
         value = payload.get(key)
         if isinstance(value, str) and value.strip():

@@ -77,6 +77,29 @@ class ScrapeCurrentEventTests(unittest.TestCase):
         self.assertIn("rc=7", output)
         self.assertIn("duration=", output)
 
+    def test_standings_accepts_explicit_team_codes(self):
+        commands = []
+
+        def capture_step(cmd):
+            commands.append(cmd)
+            return 0
+
+        argv = [
+            "scrape_current_event.py",
+            "--event-id",
+            "3378",
+            "--sources",
+            "standings",
+            "--team-codes",
+            "XTEAM",
+        ]
+        with patch.object(sys, "argv", argv), patch.object(scrape_current_event, "run_step", side_effect=capture_step):
+            self.assertEqual(0, scrape_current_event.main())
+
+        self.assertEqual(1, len(commands))
+        self.assertIn("--team-codes", commands[0])
+        self.assertIn("XTEAM", commands[0])
+
 
 if __name__ == "__main__":
     unittest.main()

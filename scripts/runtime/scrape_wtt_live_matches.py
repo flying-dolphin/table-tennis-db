@@ -4,24 +4,36 @@ import argparse
 import gzip
 import json
 import re
+import sqlite3
 import sys
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import brotli
 
 from wtt_scrape_shared import (
     DEFAULT_LIVE_EVENT_DATA_DIR,
+    PROJECT_ROOT,
     build_schedule_unit_index,
+    extract_team_individual_matches,
+    extract_team_match_scores_summary,
     fetch_all_official_results,
     load_local_schedule_payload,
     normalize_match_code,
     parse_score_pair,
 )
+
+DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "db" / "ittf.db"
+SCHEDULE_LIVE_LOOKBACK = timedelta(hours=4)
+SCHEDULE_LIVE_LOOKAHEAD = timedelta(minutes=15)
+SCHEDULE_PROBE_LIVE_STATUSES = {"LIVE", "INTERMEDIATE", "RUNNING", "DISPLAYED"}
+SCHEDULE_PROBE_FINAL_STATUSES = {"OFFICIAL", "COMPLETED", "FINISHED"}
 
 CDN_BASE = "https://wtt-web-frontdoor-withoutcache-cqakg0andqf5hchn.a01.azurefd.net"
 CDN_HEADERS = {
@@ -89,6 +101,11 @@ def fetch_cdn_json_result(path: str, retries: int = 2) -> JsonFetchResult:
                     payload=json.loads(body.decode("utf-8")),
                     error=None,
                 )
+        except urllib.error.HTTPError as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            if exc.code == 404 or attempt >= retries:
+                return JsonFetchResult(url=url, ok=False, payload=None, error=error)
+            time.sleep(0.5 * attempt)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             if attempt >= retries:
@@ -217,8 +234,11 @@ def sub_event_code_from_name(name: str | None) -> str | None:
         "Women's Doubles": "WD",
         "Mixed Doubles": "XD",
         "Men's Teams": "MT",
+        "Men's Team": "MT",
         "Women's Teams": "WT",
+        "Women's Team": "WT",
         "Mixed Teams": "XT",
+        "Mixed Team": "XT",
         "Men Singles": "MS",
         "Women Singles": "WS",
         "Men Doubles": "MD",
@@ -295,7 +315,8 @@ def normalize_cdn_match(
     schedule_unit = schedule_unit_index.get(code) if schedule_unit_index else None
 
     score = (
-        card.get("resultOverallScores")
+        extract_team_match_scores_summary(card)
+        or card.get("resultOverallScores")
         or card.get("overallScores")
         or None
     )
@@ -346,7 +367,7 @@ def normalize_cdn_match(
         "games": games,
         "winner_side": winner_side,
         "sides": sides,
-        "individual_matches": [],
+        "individual_matches": extract_team_individual_matches(card),
         "raw_match_card": card,
     }
 
@@ -378,11 +399,81 @@ def merge_normalized_matches(
     return matches
 
 
+def load_event_time_zone(db_path: Path | None, event_id: int) -> str | None:
+    if db_path is None or not db_path.exists():
+        return None
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(str(db_path))
+        row = conn.execute("SELECT time_zone FROM events WHERE event_id = ?", (event_id,)).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    return (row[0] or "").strip() if row and row[0] else None
+
+
+def parse_schedule_start_utc(value: str | None, event_time_zone: str | None) -> datetime | None:
+    if not value:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    tz: ZoneInfo | None = None
+    if event_time_zone:
+        try:
+            tz = ZoneInfo(event_time_zone)
+        except ZoneInfoNotFoundError:
+            tz = None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        if tz is None:
+            return None
+        parsed = parsed.replace(tzinfo=tz)
+    return parsed.astimezone(timezone.utc)
+
+
+def select_schedule_live_candidates(
+    schedule_unit_index: dict[str, dict],
+    *,
+    excluded_codes: set[str],
+    now_utc: datetime,
+    event_time_zone: str | None,
+) -> list[str]:
+    if not schedule_unit_index:
+        return []
+    window_start = now_utc - SCHEDULE_LIVE_LOOKBACK
+    window_end = now_utc + SCHEDULE_LIVE_LOOKAHEAD
+    candidates: list[tuple[str, str]] = []
+    for code, unit in schedule_unit_index.items():
+        if not code or code in excluded_codes:
+            continue
+        sched_status = (unit.get("ScheduleStatus") or "").strip().lower()
+        if sched_status in {"official", "finished", "completed", "cancelled", "canceled"}:
+            continue
+        if sched_status in {"running", "live", "intermediate", "in progress"}:
+            candidates.append((unit.get("StartDate") or "", code))
+            continue
+        start_utc = parse_schedule_start_utc(unit.get("StartDate"), event_time_zone)
+        if start_utc is not None and window_start <= start_utc <= window_end:
+            candidates.append((unit.get("StartDate") or "", code))
+    candidates.sort()
+    return [code for _, code in candidates]
+
+
 def scrape_event_matches(
     event_id: int,
     *,
     include_official: bool = False,
     schedule_payload: Any = None,
+    event_time_zone: str | None = None,
+    now_utc: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], RecentOfficialResult, int]:
     schedule_unit_index = build_schedule_unit_index(schedule_payload) if schedule_payload else {}
 
@@ -394,7 +485,6 @@ def scrape_event_matches(
         code = normalize_match_code(entry.get("documentCode"))
         if not code or code in seen_codes:
             continue
-        sub_type = entry.get("subEventType")
 
         card = fetch_matchdata_card(event_id, code)
         if card is None:
@@ -408,9 +498,9 @@ def scrape_event_matches(
             live_matches.append(normalized)
 
     official_matches: list[dict[str, Any]] = []
+    seen_official_codes: set[str] = set()
     if include_official:
         official_result = fetch_recent_official(event_id)
-        seen_official_codes: set[str] = set()
         for item in official_result.items:
             if not isinstance(item, dict):
                 continue
@@ -444,6 +534,34 @@ def scrape_event_matches(
                 official_matches.append(normalized)
     else:
         official_result = RecentOfficialResult([], None, {}, False)
+
+    # Fallback for ITTF/mixed-team events where {event_id}_livematchids.json is empty
+    # even while per-match static matchdata cards are live on the CDN.
+    schedule_candidates = select_schedule_live_candidates(
+        schedule_unit_index,
+        excluded_codes=seen_codes | seen_official_codes,
+        now_utc=now_utc or datetime.now(timezone.utc),
+        event_time_zone=event_time_zone,
+    )
+    for code in schedule_candidates:
+        card = fetch_matchdata_card(event_id, code)
+        if card is None:
+            continue
+        status = (card.get("resultStatus") or "").strip().upper()
+        if status not in SCHEDULE_PROBE_LIVE_STATUSES and status not in SCHEDULE_PROBE_FINAL_STATUSES:
+            continue
+        normalized = normalize_cdn_match(card, status, schedule_unit_index)
+        norm_code = normalized.get("match_code")
+        if not norm_code:
+            continue
+        if status in SCHEDULE_PROBE_FINAL_STATUSES:
+            if norm_code not in seen_official_codes:
+                seen_official_codes.add(norm_code)
+                official_matches.append(normalized)
+        else:
+            if norm_code not in seen_codes:
+                seen_codes.add(norm_code)
+                live_matches.append(normalized)
 
     return (
         merge_normalized_matches(live_matches, official_matches),
@@ -551,6 +669,7 @@ def main() -> int:
         "--live-event-data-root",
         default=str(DEFAULT_LIVE_EVENT_DATA_DIR),
     )
+    ap.add_argument("--db-path", type=Path, default=DEFAULT_DB_PATH, help="SQLite DB path for event time zone lookup.")
     ap.add_argument("--include-official", action="store_true", help="Also fetch recently completed matches from take_10.")
     ap.add_argument("--with-debug-files", action="store_true")
     ap.add_argument("--timeout-ms", type=int, default=30000)
@@ -567,11 +686,13 @@ def main() -> int:
 
     schedule_payload = load_local_schedule_payload(event_dir)
     schedule_cache_used = bool(schedule_payload)
+    event_time_zone = load_event_time_zone(args.db_path.resolve(), args.event_id)
 
     matches, official_result, live_matches_count = scrape_event_matches(
         args.event_id,
         include_official=bool(args.include_official),
         schedule_payload=schedule_payload,
+        event_time_zone=event_time_zone,
     )
 
     summary = write_outputs(

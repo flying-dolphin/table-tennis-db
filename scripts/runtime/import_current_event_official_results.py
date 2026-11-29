@@ -106,7 +106,25 @@ def parse_scheduled_local_at(start_local: str | None) -> str | None:
     return None
 
 
+def extract_mixed_team_summary_score(match_card: dict) -> str | None:
+    value = match_card.get("teamMatchScoresSummary")
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not re.fullmatch(r"\d+\s*-\s*\d+", cleaned):
+        return None
+    doc_code = (match_card.get("documentCode") or "").strip().upper()
+    sub_name = (match_card.get("subEventName") or "").strip().lower()
+    if doc_code.startswith("TTEXTEAM") or sub_name in {"mixed teams", "mixed team"}:
+        return cleaned
+    return None
+
+
 def official_match_score(match_card: dict) -> str | None:
+    mixed_team_score = extract_mixed_team_summary_score(match_card)
+    if mixed_team_score:
+        return mixed_team_score
+
     team_parent = match_card.get("teamParentData") or {}
     extended_info = team_parent.get("extended_info") or {}
     final_result = extended_info.get("final_result") or []
@@ -384,6 +402,30 @@ def upsert_official_individual_match(
     return True, side_count, player_count
 
 
+def clean_rubber_set_scores(raw_scores: str | None) -> str:
+    if not raw_scores:
+        return ""
+    parts = [part.strip() for part in raw_scores.split(",") if part.strip()]
+    cleaned = [part for part in parts if not re.fullmatch(r"0\s*[-:]\s*0", part)]
+    return ",".join(cleaned)
+
+
+def extract_rubber_side_players(competitor: dict) -> list[dict]:
+    players: list[dict] = []
+    for player in competitor_players(competitor):
+        name = (player.get("playerName") or "").strip()
+        if not name:
+            continue
+        players.append(
+            {
+                "name": name,
+                "player_id": shared.int_or_none(player.get("playerId")),
+                "country": player.get("playerOrgCode") or competitor_org(competitor),
+            }
+        )
+    return players
+
+
 def parse_rubber(match_result: dict) -> dict | None:
     competitors = match_result.get("competitiors") or []
     if len(competitors) < 2:
@@ -394,10 +436,13 @@ def parse_rubber(match_result: dict) -> dict | None:
     player2 = (right.get("competitiorName") or "").strip()
     if not player1 or not player2:
         return None
-    set_scores = (match_result.get("resultsGameScores") or match_result.get("gameScores") or "").strip()
+    raw_set_scores = (match_result.get("resultsGameScores") or match_result.get("gameScores") or "").strip()
+    set_scores = clean_rubber_set_scores(raw_set_scores)
     return {
         "player1": player1,
         "player2": player2,
+        "players1": extract_rubber_side_players(left),
+        "players2": extract_rubber_side_players(right),
         "gameScore": (official_match_score(match_result) or "").strip(),
         "setScores": set_scores,
         "forfeit_marker": "",
@@ -664,6 +709,7 @@ def main() -> int:
                     game=game,
                     game_order=game_order,
                     roster=team_roster,
+                    player_ids=player_ids,
                 )
                 imported_rubbers += 1
 

@@ -52,6 +52,12 @@ def main() -> int:
         help="brackets 使用的 sub-event codes；不传则从 data/event_schedule/{event_id}.json 推导",
     )
     ap.add_argument(
+        "--team-codes",
+        nargs="+",
+        default=None,
+        help="standings 使用的 team codes（MTEAM/WTEAM/XTEAM）；不传则从 data/event_schedule/{event_id}.json 推导",
+    )
+    ap.add_argument(
         "--live-event-data-root",
         default=str(DEFAULT_LIVE_EVENT_DATA_DIR),
         help="进行中赛事数据根目录",
@@ -93,7 +99,7 @@ def main() -> int:
             if args.sub_events:
                 cmd += ["--sub-events", *args.sub_events]
         elif source == "live":
-            live_args = list(root_args)
+            live_args = list(root_args) + ["--db-path", str(args.db_path)]
             if args.include_official:
                 live_args.append("--include-official")
             cmd = base + [str(SCRIPT_DIR / "scrape_wtt_live_matches.py")] + live_args + browser_args
@@ -104,8 +110,11 @@ def main() -> int:
         elif source == "match_details":
             cmd = base + [str(SCRIPT_DIR / "scrape_wtt_match_details.py")] + root_args + ["--db-path", str(args.db_path)]
         else:
-            discovered = discover_event_sub_events(args.event_id)
-            team_codes = resolve_standings_team_codes(discovered)
+            if args.team_codes:
+                team_codes = list(args.team_codes)
+            else:
+                discovered = discover_event_sub_events(args.event_id)
+                team_codes = resolve_standings_team_codes(discovered)
             cmd = (
                 base
                 + [str(SCRIPT_DIR / "scrape_wtt_pool_standings.py")]

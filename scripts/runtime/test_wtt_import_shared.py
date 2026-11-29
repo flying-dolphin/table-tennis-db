@@ -63,6 +63,19 @@ class WttImportSharedTests(unittest.TestCase):
         self.assertEqual("UNKNOWN", info.stage_code)
         self.assertEqual("UNKNOWN", info.round_code)
 
+    def test_normalize_status_maps_running_to_live(self):
+        self.assertEqual("live", shared.normalize_status("Running"))
+        self.assertEqual("live", shared.normalize_status("Intermediate"))
+
+    def test_resolve_roster_player_id_matches_reversed_given_family_order(self):
+        roster = {
+            ("JPN", "ODO SATSUKI"): 133405,
+            ("JPN", "TOGAMI SHUNSUKE"): 133694,
+        }
+        self.assertEqual(133405, shared.resolve_roster_player_id(roster, "JPN", "Satsuki ODO"))
+        self.assertEqual(133694, shared.resolve_roster_player_id(roster, "JPN", "Shunsuke TOGAMI"))
+        self.assertIsNone(shared.resolve_roster_player_id(roster, "CHN", "Satsuki ODO"))
+
 
 if __name__ == "__main__":
     unittest.main()

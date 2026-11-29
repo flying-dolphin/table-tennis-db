@@ -173,6 +173,46 @@ class NormalizeCdnMatchTests(unittest.TestCase):
         self.assertEqual(result["score"], "3-1")
         self.assertEqual(result["games"], ["11-2", "11-3", "6-11", "11-4", "0-0"])
 
+    def test_mixed_team_match_uses_summary_score_and_extracts_rubbers(self):
+        card = {
+            "eventId": "3378",
+            "documentCode": "TTEXTEAM--------------GP0100060000--------",
+            "subEventName": "Mixed Teams",
+            "subEventDescription": "Mixed Teams - Group 1 - Match 6",
+            "resultStatus": "OFFICIAL",
+            "overallScores": "3-2",
+            "resultOverallScores": "1-1",
+            "teamMatchScoresSummary": "8-6",
+            "tableName": "Table 1",
+            "competitiors": [
+                {"competitiorId": "1001", "competitiorName": "Hong Kong, China", "competitiorOrg": "HKG"},
+                {"competitiorId": "1002", "competitiorName": "Sweden", "competitiorOrg": "SWE"},
+            ],
+            "teamParentData": {
+                "extended_info": {
+                    "matches": [
+                        {
+                            "match_result": {
+                                "documentCode": "TTEXTEAM--------------GP0100060005--------",
+                                "competitiors": [
+                                    {"competitiorName": "LAM Siu Hang / CHAN Baldwin", "competitiorOrg": "HKG"},
+                                    {"competitiorName": "Mattias KARLSSON / Anton KALLBERG", "competitiorOrg": "SWE"},
+                                ],
+                                "resultOverallScores": "1-1",
+                                "resultsGameScores": "15-17,11-8,0-0",
+                            }
+                        }
+                    ]
+                }
+            },
+        }
+        result = live.normalize_cdn_match(card, "OFFICIAL", {})
+        self.assertEqual(result["sub_event"], "XT")
+        self.assertEqual(result["score"], "8-6")
+        self.assertEqual(result["winner_side"], "A")
+        self.assertEqual(len(result["individual_matches"]), 1)
+        self.assertEqual(result["individual_matches"][0]["games"], ["15-17", "11-8"])
+
 
 class FetchRecentOfficialTests(unittest.TestCase):
     def test_uses_nonempty_take_10_without_full_official_fallback(self):
@@ -504,6 +544,91 @@ class OfficialResultMergeTests(unittest.TestCase):
             )
 
         self.assertEqual(normalized["summary"]["sources"]["cdn_live_matches"]["count"], 1)
+
+    def test_schedule_window_probes_live_matchdata_when_livematchids_is_empty(self):
+        schedule_payload = [
+            {
+                "Competition": {
+                    "Unit": [
+                        {
+                            "Code": "TTEXTEAM--------------GP0100100000",
+                            "SubEvent": "Mixed Teams",
+                            "Round": "GP01",
+                            "StartDate": "2026-11-29T19:30:00",
+                            "Location": "T01",
+                            "ScheduleStatus": "Start List",
+                        },
+                        {
+                            "Code": "TTEXTEAM--------------GP0100990000",
+                            "SubEvent": "Mixed Teams",
+                            "Round": "GP01",
+                            "StartDate": "2026-11-30T10:00:00",
+                            "Location": "T01",
+                            "ScheduleStatus": "Scheduled",
+                        },
+                    ]
+                }
+            }
+        ]
+        live_card = {
+            "eventId": "3378",
+            "documentCode": "TTEXTEAM--------------GP0100100000--------",
+            "subEventName": "Mixed Teams",
+            "subEventDescription": "Mixed Teams - Group 1 - Match 10",
+            "resultStatus": "LIVE",
+            "overallScores": "0-0",
+            "resultOverallScores": "0-0,0-0,0-0",
+            "teamMatchScoresSummary": "2-0",
+            "tableName": "Table 1",
+            "competitiors": [
+                {"competitiorName": "China", "competitiorOrg": "CHN"},
+                {"competitiorName": "India", "competitiorOrg": "IND"},
+            ],
+            "teamParentData": {
+                "extended_info": {
+                    "matches": [
+                        {
+                            "match_result": {
+                                "documentCode": "TTEXTEAM--------------GP0100100001--------",
+                                "competitiors": [
+                                    {"competitiorName": "SUN Yingsha / WANG Chuqin", "competitiorOrg": "CHN"},
+                                    {"competitiorName": "Manika BATRA / Sathiyan GNANASEKARAN", "competitiorOrg": "IND"},
+                                ],
+                                "resultOverallScores": "2-0",
+                                "resultsGameScores": "12-10,11-8",
+                            }
+                        }
+                    ]
+                }
+            },
+        }
+        fetched_codes = []
+
+        def fake_fetch_card(event_id, code):
+            fetched_codes.append(code)
+            if code == "TTEXTEAM--------------GP0100100000":
+                return live_card
+            return None
+
+        now_utc = live.datetime(2026, 11, 29, 11, 58, tzinfo=live.timezone.utc)
+        with (
+            patch.object(live, "fetch_live_match_ids", return_value=[]),
+            patch.object(live, "fetch_matchdata_card", side_effect=fake_fetch_card),
+        ):
+            matches, _official, live_count = live.scrape_event_matches(
+                3378,
+                include_official=False,
+                schedule_payload=schedule_payload,
+                event_time_zone="Asia/Shanghai",
+                now_utc=now_utc,
+            )
+
+        self.assertEqual(fetched_codes, ["TTEXTEAM--------------GP0100100000"])
+        self.assertEqual(live_count, 1)
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["source_status"], "LIVE")
+        self.assertEqual(matches[0]["score"], "2-0")
+        self.assertEqual(len(matches[0]["individual_matches"]), 1)
 
 
 if __name__ == "__main__":

@@ -43,6 +43,159 @@ class WttScrapeSharedTests(unittest.TestCase):
         with patch.object(shared, "fetch_json", return_value=b"not json"):
             self.assertIsNone(shared.fetch_json_value("https://example.test/bad.json"))
 
+    def test_extract_match_score_prefers_mixed_team_summary_score(self):
+        xt_card = {
+            "documentCode": "TTEXTEAM--------------GP0100060000--------",
+            "subEventName": "Mixed Teams",
+            "resultOverallScores": "1-1",
+            "overallScores": "3-2",
+            "teamMatchScoresSummary": "8-6",
+        }
+        self.assertEqual("8-6", shared.extract_match_score(xt_card))
+
+        mt_card = {
+            "documentCode": "TTEMTEAM--------------QFNL00020000--------",
+            "subEventName": "Men's Teams",
+            "overallScores": "3-1",
+            "resultOverallScores": "0-5",
+            "teamMatchScoresSummary": "0",
+        }
+        self.assertEqual("3-1", shared.extract_match_score(mt_card))
+
+    def test_running_schedule_status_has_live_priority(self):
+        self.assertEqual(shared.unit_status_priority({"ScheduleStatus": "Running"}), 50)
+        self.assertGreater(
+            shared.unit_status_priority({"ScheduleStatus": "Running"}),
+            shared.unit_status_priority({"ScheduleStatus": "Start List"}),
+        )
+
+    def test_extract_team_individual_matches_filters_placeholder_zero_games(self):
+        card = {
+            "teamParentData": {
+                "extended_info": {
+                    "matches": [
+                        {
+                            "match_result": {
+                                "documentCode": "TTEXTEAM--------------GP0200010004--------",
+                                "competitiors": [
+                                    {"competitiorName": "Hina HAYATA / Miwa HARIMOTO"},
+                                    {"competitiorName": "Elizabet ABRAAMIAN / Vlada VORONINA"},
+                                ],
+                                "resultOverallScores": "1-0",
+                                "resultsGameScores": "11-3,0-0,0-0",
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+        rubbers = shared.extract_team_individual_matches(card)
+        self.assertEqual(1, len(rubbers))
+        self.assertEqual(rubbers[0]["match_score"], "1-0")
+        self.assertEqual(rubbers[0]["games"], ["11-3"])
+
+    def test_extract_team_individual_matches_supports_pascal_case_live_cards_and_player_ids(self):
+        card = {
+            "teamParentData": {
+                "extended_info": {
+                    "matches": [
+                        {
+                            "Value": "TTEXTEAM--------------GP0100100001--------",
+                            "match_result": {
+                                "DocumentCode": "TTEXTEAM--------------GP0100100001--------",
+                                "ResultStatus": "OFFICIAL",
+                                "OverallScores": "2-1",
+                                "ResultOverallScores": "2-1",
+                                "GameScores": "12-10,11-8,10-12",
+                                "ResultsGameScores": "12-10,11-8,10-12",
+                                "Competitiors": [
+                                    {
+                                        "CompetitiorName": "SUN Yingsha / WANG Chuqin",
+                                        "CompetitiorOrg": "CHN",
+                                        "Players": [
+                                            {"PlayerId": "131163", "PlayerName": "SUN Yingsha", "PlayerOrgCode": "CHN"},
+                                            {"PlayerId": "121558", "PlayerName": "WANG Chuqin", "PlayerOrgCode": "CHN"},
+                                        ],
+                                    },
+                                    {
+                                        "CompetitiorName": "Diya CHITALE / Manush SHAH",
+                                        "CompetitiorOrg": "IND",
+                                        "Players": [
+                                            {"PlayerId": "131395", "PlayerName": "Diya CHITALE", "PlayerOrgCode": "IND"},
+                                            {"PlayerId": "131879", "PlayerName": "Manush SHAH", "PlayerOrgCode": "IND"},
+                                        ],
+                                    },
+                                ],
+                            },
+                        },
+                        {
+                            "Value": "TTEXTEAM--------------GP0100100002--------",
+                            "match_result": {
+                                "DocumentCode": "TTEXTEAM--------------GP0100100002--------",
+                                "ResultStatus": "LIVE",
+                                "OverallScores": "0-0",
+                                "ResultOverallScores": "0-0",
+                                "GameScores": "9-5,0-0,0-0",
+                                "ResultsGameScores": "0-0",
+                                "Competitiors": [
+                                    {
+                                        "CompetitiorName": "WANG Manyu",
+                                        "CompetitiorOrg": "CHN",
+                                        "Players": [
+                                            {"PlayerId": "121411", "PlayerName": "WANG Manyu", "PlayerOrgCode": "CHN"},
+                                        ],
+                                    },
+                                    {
+                                        "CompetitiorName": "Yashaswini GHORPADE",
+                                        "CompetitiorOrg": "IND",
+                                        "Players": [
+                                            {"PlayerId": "137850", "PlayerName": "Yashaswini GHORPADE", "PlayerOrgCode": "IND"},
+                                        ],
+                                    },
+                                ],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        rubbers = shared.extract_team_individual_matches(card)
+        self.assertEqual(2, len(rubbers))
+        self.assertEqual(rubbers[0]["source_status"], "OFFICIAL")
+        self.assertEqual(rubbers[0]["games"], ["12-10", "11-8", "10-12"])
+        self.assertEqual([p["player_id"] for p in rubbers[0]["players_a"]], ["131163", "121558"])
+        self.assertEqual(rubbers[1]["source_status"], "LIVE")
+        self.assertEqual(rubbers[1]["games"], ["9-5"])
+        self.assertEqual([p["player_id"] for p in rubbers[1]["players_b"]], ["137850"])
+
+    def test_extract_team_individual_matches_prefers_fresher_live_overall_score(self):
+        card = {
+            "teamParentData": {
+                "extended_info": {
+                    "matches": [
+                        {
+                            "match_result": {
+                                "documentCode": "TTEXTEAM--------------GP0100100002--------",
+                                "resultStatus": "LIVE",
+                                "overallScores": "2-0",
+                                "resultOverallScores": "1-0",
+                                "gameScores": "11-5,11-8,0-0",
+                                "resultsGameScores": "11-5",
+                                "competitiors": [
+                                    {"competitiorName": "WANG Manyu", "competitiorOrg": "CHN"},
+                                    {"competitiorName": "Yashaswini GHORPADE", "competitiorOrg": "IND"},
+                                ],
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+        rubbers = shared.extract_team_individual_matches(card)
+        self.assertEqual(1, len(rubbers))
+        self.assertEqual(rubbers[0]["match_score"], "2-0")
+        self.assertEqual(rubbers[0]["games"], ["11-5", "11-8"])
+
 
 if __name__ == "__main__":
     unittest.main()

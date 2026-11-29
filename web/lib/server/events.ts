@@ -1920,6 +1920,8 @@ function eventTeamCodeFromSubEventCode(subEventCode: string) {
       return 'MTEAM';
     case 'WT':
       return 'WTEAM';
+    case 'XT':
+      return 'XTEAM';
     default:
       return null;
   }
