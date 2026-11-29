@@ -74,7 +74,7 @@ class LLMTranslator:
         },
         "qwen": {
             "api_url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-            "default_model": "qwen3.8-flash",
+            "default_model": "deepseek-v4-pro-0813",
             "env_key": "DASHSCOPE_API_KEY",
             "request_timeout": 240,
             "max_batch_size": 4096,
