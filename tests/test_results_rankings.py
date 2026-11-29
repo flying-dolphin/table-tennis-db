@@ -1982,5 +1982,145 @@ class RankingClickProfileNavigationTests(unittest.TestCase):
         profile_page.close.assert_called_once()
 
 
+class SuspensionCooldownAndQuotaTests(unittest.TestCase):
+    def test_detects_access_suspended_and_parses_until_utc(self):
+        from datetime import datetime, timezone
+
+        body = (
+            "Access suspended\n"
+            "Your access to this page is suspended until 11 Dec 2026, 10:55 UTC "
+            "because of repeated excessive use."
+        )
+        now = datetime(2026, 11, 27, 10, 55, tzinfo=timezone.utc)
+        secs = rankings.parse_suspension_retry_after(body, now=now)
+        self.assertEqual(secs, 14 * 86400)
+
+        page = MagicMock()
+        page.url = "https://results.ittf.link/index.php/profiles/players-profiles?pid=123120"
+        page.inner_text.return_value = body
+        page.title.return_value = "Access suspended"
+        with self.assertRaises(RiskControlTriggered) as raised:
+            rankings.raise_if_results_risk(page)
+        self.assertEqual(raised.exception.status, 403)
+        self.assertIsNotNone(raised.exception.retry_after_sec)
+
+    def test_run_aborts_before_opening_browser_during_active_cooldown(self):
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ck_path = root / "checkpoint.json"
+            checkpoint = CheckpointStore(ck_path)
+            until = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+            checkpoint.mark_failed(
+                "profile|women|player:123120|scrape",
+                "risk text detected: access suspended",
+                meta={"resume_not_before": until},
+            )
+            args = Namespace(
+                output_dir=str(root),
+                output=None,
+                checkpoint=str(ck_path),
+                category="women",
+                top=100,
+                force=False,
+                resume=True,
+                ignore_cooldown=False,
+                init_session=False,
+                weekly_file=None,
+                min_delay=0,
+                max_delay=0,
+                min_player_gap=0,
+                max_player_gap=0,
+                cdp_port=9223,
+                cdp_only=True,
+                headless=False,
+                slow_mo=0,
+                storage_state=str(root / "storage.json"),
+                profile_dir=str(root / "profiles"),
+                avatar_dir=str(root / "avatars"),
+                db_path=str(root / "ittf.db"),
+                aliases=None,
+                profile_scope="incremental",
+                max_profiles_per_run=8,
+                ranking_only=False,
+            )
+            with patch("scrape_results_rankings.open_browser_page") as open_browser:
+                rc = rankings.run(args)
+
+        self.assertEqual(rc, 4)
+        open_browser.assert_not_called()
+
+    def test_incremental_scope_selects_db_missing_and_points_changed_in_priority(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "ittf.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE players (player_id INTEGER PRIMARY KEY)")
+            conn.execute(
+                "CREATE TABLE ranking_snapshots (snapshot_id INTEGER PRIMARY KEY, category TEXT, ranking_date TEXT)"
+            )
+            conn.execute(
+                "CREATE TABLE ranking_entries (snapshot_id INTEGER, player_id INTEGER, points INTEGER)"
+            )
+            conn.executemany("INSERT INTO players VALUES (?)", [(1,), (2,), (3,), (4,)])
+            conn.execute("INSERT INTO ranking_snapshots VALUES (1, 'women_singles', '2026-11-16')")
+            conn.executemany(
+                "INSERT INTO ranking_entries VALUES (1, ?, ?)",
+                [(1, 5000), (2, 4000), (3, 100), (4, 50)],
+            )
+            conn.commit()
+            conn.close()
+
+            rows = [
+                {"rank": 1, "country_code": "JPN", "player_id": "1", "points": 5000},   # unchanged -> skip
+                {"rank": 2, "country_code": "KOR", "player_id": "2", "points": 4200},   # changed top100 -> keep
+                {"rank": 150, "country_code": "CHN", "player_id": "3", "points": 120},  # changed CHN -> keep
+                {"rank": 151, "country_code": "GER", "player_id": "4", "points": 80},   # changed non-priority -> skip
+                {"rank": 500, "country_code": "USA", "player_id": "5", "points": 10},   # missing in DB -> keep
+            ]
+            selected = select_profiles_to_refresh(
+                rows, "incremental", weekly_top_n=100, db_path=db_path, category="women"
+            )
+            self.assertEqual([r["player_id"] for r in selected], ["2", "3", "5"])
+
+    def test_refresh_profiles_stops_at_max_profiles_per_run(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            args = Namespace(
+                profile_dir=str(root / "profiles"),
+                avatar_dir=str(root / "avatars"),
+                category="women",
+                resume=False,
+                max_profiles_per_run=2,
+            )
+            checkpoint = CheckpointStore(root / "checkpoint.json")
+            players = [
+                {
+                    "rank": i,
+                    "name": f"Player {i}",
+                    "english_name": f"Player {i}",
+                    "player_id": str(1000 + i),
+                    "profile_url": f"https://results.ittf.link/index.php/profiles/players-profiles?pid={1000 + i}",
+                }
+                for i in range(1, 5)
+            ]
+            with (
+                patch("scrape_results_rankings.has_wr_ranking_table", return_value=False),
+                patch(
+                    "scrape_results_rankings.scrape_player_profile",
+                    side_effect=lambda _p, _u, info, *a, **kw: ({"player_id": info["player_id"]}, True),
+                ) as scrape_mock,
+                patch("scrape_results_rankings.human_sleep"),
+            ):
+                with self.assertRaises(rankings.ProfileBatchLimitReached) as raised:
+                    rankings.refresh_profiles(
+                        MagicMock(), players, args, rankings.DelayConfig(0, 0, 0, 0), checkpoint
+                    )
+
+            self.assertEqual(scrape_mock.call_count, 2)
+            self.assertEqual(raised.exception.refreshed, 2)
+            self.assertEqual(raised.exception.remaining, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

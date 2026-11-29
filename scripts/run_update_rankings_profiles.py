@@ -36,7 +36,8 @@ import logging
 import shutil
 import subprocess
 import sys
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 from lib.profile_coverage import missing_ranking_player_ids
@@ -200,9 +201,15 @@ def ranking_command(args: argparse.Namespace, state: dict) -> list[str]:
         "--results-checkpoint", run_dir / "checkpoint_results_rankings.json",
         "--aliases", args.aliases,
         "--output-manifest", run_dir / "outputs.json",
+        "--min-delay", getattr(args, "min_delay", 5.0),
+        "--max-delay", getattr(args, "max_delay", 10.0),
+        "--min-player-gap", getattr(args, "min_player_gap", 25.0),
+        "--max-player-gap", getattr(args, "max_player_gap", 45.0),
+        "--max-profiles-per-run", getattr(args, "max_profiles_per_run", 8),
         # Empty run directories force a new scrape; retries can reuse only this run.
         "--resume",
         *(["--cdp-only"] if args.cdp_only else []),
+        *(["--ignore-cooldown"] if getattr(args, "ignore_cooldown", False) else []),
     )
 
 
@@ -283,10 +290,31 @@ def stage_resolve_ids(args: argparse.Namespace, state: dict) -> dict:
 
 
 def stage_scrape_profiles(args: argparse.Namespace, state: dict) -> dict:
-    scope = state.get("scope") or "weekly"
+    scope = state.get("scope") or "incremental"
     cmd = ranking_command(args, state) + ["--profile-scope", scope]
-    rc = run_cmd(cmd)
-    if rc != 0:
+    batch_wait_min = float(getattr(args, "batch_wait_minutes", 10.0) or 0.0)
+    batch_num = 1
+    while True:
+        rc = run_cmd(cmd)
+        if rc == 0:
+            break
+        if rc == 10:
+            if batch_wait_min <= 0:
+                raise PipelineError(
+                    "本批 profile 抓取达到单次上限（--max-profiles-per-run），进度已保存到 checkpoint；"
+                    "请间隔一段时间后重新运行本脚本以自动续跑剩余选手"
+                )
+            wait_sec = batch_wait_min * 60.0
+            resume_at = (datetime.now() + timedelta(seconds=wait_sec)).strftime("%Y-%m-%d %H:%M:%S")
+            logger.info(
+                "第 %d 批 profile 抓取达到单批上限，原地休眠 %.1f 分钟，预计 %s 自动续跑下一批...",
+                batch_num,
+                batch_wait_min,
+                resume_at,
+            )
+            time.sleep(wait_sec)
+            batch_num += 1
+            continue
         raise PipelineError(f"scrape_profiles 失败，退出码 {rc}")
 
     merged_file = Path(state["stages"]["scrape_rankings"]["meta"]["merged_file"])
@@ -395,7 +423,7 @@ STAGE_RUNNERS = {
 
 
 def resolve_scope(args: argparse.Namespace, state: dict) -> str:
-    if args.scope in ("weekly", "monthly"):
+    if args.scope in ("incremental", "weekly", "monthly"):
         return args.scope
     last = state.get("last_full_profile_refresh")
     if last:
@@ -437,7 +465,7 @@ def run(args: argparse.Namespace) -> int:
             state["parameters"] = {"category": args.category, "top": args.top}
             if not args.dry_run:
                 save_state(STATE_FILE, state)
-        elif args.scope in ("weekly", "monthly"):
+        elif args.scope in ("incremental", "weekly", "monthly"):
             # 显式指定 scope 覆盖（例如 skip-deploy 后手动指定范围续跑）。
             state["scope"] = args.scope
             if not args.dry_run:
@@ -447,9 +475,9 @@ def run(args: argparse.Namespace) -> int:
         logger.error("续跑参数与本轮 category/top 不一致，请使用原参数或 --reset 开启新一轮")
         return 2
 
-    # Earlier runs could mark weekly profile scraping complete without covering
+    # Earlier runs could mark weekly/incremental profile scraping complete without covering
     # ranking players absent from the database. Reopen that stage on resume.
-    if state.get("scope") == "weekly" and stage_status(state, "scrape_profiles") in _COMPLETE_STATUSES:
+    if state.get("scope") in ("incremental", "weekly") and stage_status(state, "scrape_profiles") in _COMPLETE_STATUSES:
         merged_file = Path(state.get("stages", {}).get("scrape_rankings", {}).get("meta", {}).get("merged_file", ""))
         if merged_file.is_file():
             missing_ids = missing_ranking_player_ids(
@@ -523,10 +551,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--top", type=int, default=1000)
     parser.add_argument("--cdp-port", type=int, default=9222, help="CDP 端口（默认 9222，日常可传 9223）")
     parser.add_argument("--cdp-only", action="store_true", help="仅连接已存在的 CDP Chrome")
-    parser.add_argument("--scope", choices=["auto", "weekly", "monthly"], default="auto",
-                        help="profile 抓取范围：auto=按上次全量时间自动判断")
+    parser.add_argument("--scope", choices=["auto", "incremental", "weekly", "monthly"], default="incremental",
+                        help="profile 抓取范围：incremental=默认增量（DB缺失+Top100/CHN积分变动），weekly=Top100+CHN+DB缺失，monthly=全部世排，auto=按上次全量时间自动判断")
     parser.add_argument("--monthly-interval-days", type=int, default=30,
                         help="auto 模式下距上次全量多少天内视为 weekly（默认 30）")
+    parser.add_argument("--max-profiles-per-run", type=int, default=8,
+                        help="单批最多抓取的 profile 数量（0=不限制，默认 8）")
+    parser.add_argument("--batch-wait-minutes", type=float, default=10.0,
+                        help="每批抓取完成后自动原地休眠的分钟数（0=不休眠直接退出等待手动重跑，默认 10.0）")
+    parser.add_argument("--ignore-cooldown", action="store_true",
+                        help="忽略 checkpoint 中的风控冷却时间限制")
+    parser.add_argument("--min-delay", type=float, default=5.0, help="单次请求前最小等待秒数（默认 5.0）")
+    parser.add_argument("--max-delay", type=float, default=10.0, help="单次请求前最大等待秒数（默认 10.0）")
+    parser.add_argument("--min-player-gap", type=float, default=25.0, help="相邻两位选手之间最小间隔秒数（默认 25.0）")
+    parser.add_argument("--max-player-gap", type=float, default=45.0, help="相邻两位选手之间最大间隔秒数（默认 45.0）")
     parser.add_argument("--aliases", default=DEFAULT_ALIASES, help="球员别名映射 JSON")
     parser.add_argument("--skip-deploy", action="store_true", help="只执行本地阶段，不发布到线上")
     parser.add_argument("--reset", action="store_true", help="清空状态，重新开始")

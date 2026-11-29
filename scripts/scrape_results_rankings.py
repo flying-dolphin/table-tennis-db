@@ -13,7 +13,7 @@ import sqlite3
 import sys
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,16 +22,16 @@ from bs4 import BeautifulSoup
 from lib.anti_bot import DelayConfig, RiskControlTriggered, detect_risk, human_sleep, move_mouse_to_locator
 from lib.browser_runtime import close_browser_page, open_browser_page
 from lib.browser_session import ensure_logged_in
-from lib.capture import save_json
+from lib.capture import sanitize_filename, save_json
 from lib.checkpoint import CheckpointStore, utc_now_iso
 from lib.name_normalizer import normalize_player_name
 from lib.navigation_runtime import verify_cdp_session_or_prompt
 from lib.page_ops import _retry_after_seconds
-from lib.profile_coverage import database_player_ids
+from lib.profile_coverage import database_latest_ranking_points, database_player_ids
 
 from db.config import DB_PATH
 from scrape_events import select_browser_profiles
-from scrape_profiles import scrape_player_profile
+from scrape_profiles import scrape_player_profile, validate_scraped_profile
 from merge_ranking_ids import (
     load_player_name_aliases,
     merge_rankings_with_results_ids,
@@ -65,11 +65,24 @@ def log_results_resource_failure(request: Any) -> None:
     )
 
 # Profile refresh scoping: how many ranked players get a profile scrape per run.
+PROFILE_SCOPE_INCREMENTAL = "incremental"
 PROFILE_SCOPE_WEEKLY = "weekly"
 PROFILE_SCOPE_MONTHLY = "monthly"
-PROFILE_SCOPE_CHOICES = (PROFILE_SCOPE_WEEKLY, PROFILE_SCOPE_MONTHLY)
+PROFILE_SCOPE_CHOICES = (PROFILE_SCOPE_INCREMENTAL, PROFILE_SCOPE_WEEKLY, PROFILE_SCOPE_MONTHLY)
 WEEKLY_PROFILE_TOP_N = 100
 WEEKLY_PROFILE_COUNTRY_CODES = frozenset({"CHN"})
+BATCH_LIMIT_EXIT_CODE = 10
+
+
+class ProfileBatchLimitReached(RuntimeError):
+    """Raised when --max-profiles-per-run is reached with unscraped targets remaining."""
+
+    def __init__(self, refreshed: int, remaining: int) -> None:
+        super().__init__(
+            f"profile batch limit reached: scraped {refreshed}, remaining {remaining}"
+        )
+        self.refreshed = refreshed
+        self.remaining = remaining
 
 
 def normalize_space(value: str) -> str:
@@ -341,22 +354,68 @@ def extract_results_pagination_offsets(page_html: str) -> list[int]:
     return sorted(offsets)
 
 
+def parse_suspension_retry_after(
+    body_text: str,
+    *,
+    now: datetime | None = None,
+) -> float | None:
+    """Parse 'until 11 Dec 2026, 10:55 UTC' suspension timestamps into seconds."""
+    if not body_text:
+        return None
+    match = re.search(
+        r"\buntil\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}),?\s+(\d{1,2}:\d{2})\s+UTC\b",
+        body_text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    date_part = f"{match.group(1)} {match.group(2)}"
+    until_dt: datetime | None = None
+    for fmt in ("%d %b %Y %H:%M", "%d %B %Y %H:%M"):
+        try:
+            until_dt = datetime.strptime(date_part, fmt).replace(tzinfo=timezone.utc)
+            break
+        except ValueError:
+            continue
+    if until_dt is None:
+        return None
+    now_utc = now or datetime.now(timezone.utc)
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    return max(0.0, (until_dt - now_utc).total_seconds())
+
+
 def raise_if_results_risk(page: Any) -> None:
     risk = detect_risk(page)
     if not risk:
         return
-    is_rate_limit = "too many requests" in risk.lower()
+    risk_lower = risk.lower()
+    is_rate_limit = "too many requests" in risk_lower
+    is_suspended = any(
+        marker in risk_lower
+        for marker in ("access suspended", "excessive use", "suspended until")
+    )
     retry_after: float | None = None
+    status: int | None = None
     if is_rate_limit:
+        status = 429
         try:
             body_text = page.inner_text("body")
             countdown = re.search(r"\b(\d+)\s*s\s+remaining\b", body_text, re.IGNORECASE)
             retry_after = float(countdown.group(1)) if countdown else 3600.0
         except Exception:
             retry_after = 3600.0
+    elif is_suspended:
+        status = 403
+        try:
+            body_text = page.inner_text("body")
+            parsed = parse_suspension_retry_after(body_text)
+            retry_after = parsed if parsed is not None else 86400.0
+        except Exception:
+            retry_after = 86400.0
     raise RiskControlTriggered(
         risk,
-        status=429 if is_rate_limit else None,
+        status=status,
         retry_after_sec=retry_after,
     )
 
@@ -1131,6 +1190,49 @@ def add_risk_meta(
     return result
 
 
+def find_active_cooldown(
+    checkpoint: CheckpointStore,
+    *,
+    now: datetime | None = None,
+) -> tuple[datetime, str, str] | None:
+    """Return the latest active (resume_not_before, key, reason) from failed checkpoints."""
+    now_utc = now or datetime.now(timezone.utc)
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+
+    latest: tuple[datetime, str, str] | None = None
+    for key, value in (checkpoint.data.get("failed") or {}).items():
+        if not isinstance(value, dict):
+            continue
+        meta = value.get("meta")
+        if not isinstance(meta, dict):
+            continue
+        until_dt: datetime | None = None
+        raw_until = meta.get("resume_not_before")
+        if raw_until:
+            try:
+                until_dt = datetime.fromisoformat(str(raw_until))
+            except ValueError:
+                until_dt = None
+        elif meta.get("retry_after_sec") is not None and value.get("at"):
+            try:
+                failed_at = datetime.fromisoformat(str(value["at"]))
+                retry_sec = max(0.0, float(meta["retry_after_sec"]))
+                if retry_sec > 0:
+                    until_dt = failed_at + timedelta(seconds=retry_sec)
+            except (TypeError, ValueError):
+                until_dt = None
+        if until_dt is None:
+            continue
+        if until_dt.tzinfo is None:
+            until_dt = until_dt.replace(tzinfo=timezone.utc)
+        if until_dt <= now_utc:
+            continue
+        if latest is None or until_dt > latest[0]:
+            latest = (until_dt, str(key), str(value.get("reason") or ""))
+    return latest
+
+
 def build_results_resume_url(page_html: str, source_url: str, offset: int) -> str | None:
     soup = BeautifulSoup(page_html, "html.parser")
     links = soup.select("a[rel='next'][href], a[title='End'][href], .pagination a[href], .fabrikNav a[href]")
@@ -1728,10 +1830,12 @@ def select_profiles_to_refresh(
     scope: str | None,
     weekly_top_n: int = WEEKLY_PROFILE_TOP_N,
     db_path: Path | str | None = None,
+    category: str = "women",
 ) -> list[dict[str, Any]]:
     """Pick which ranked players get a profile scrape this run.
 
-    - ``weekly``: top N (default 100) plus every Chinese (CHN) player.
+    - ``incremental``: players missing from DB, plus top N / CHN players whose points changed vs latest DB snapshot.
+    - ``weekly``: top N (default 100) plus every Chinese (CHN) player and players missing from DB.
     - ``monthly``: every player still present in the ranking snapshot.
     """
     scope = (scope or PROFILE_SCOPE_WEEKLY).lower()
@@ -1740,15 +1844,33 @@ def select_profiles_to_refresh(
 
     selected: list[dict[str, Any]] = []
     existing_player_ids = database_player_ids(db_path) if db_path else set()
+    latest_points = (
+        database_latest_ranking_points(db_path, category=category)
+        if (scope == PROFILE_SCOPE_INCREMENTAL and db_path)
+        else {}
+    )
     for row in rankings:
         rank = parse_int(row.get("rank"))
         country_code = str(row.get("country_code") or "").strip().upper()
         player_id = parse_int(row.get("player_id"), default=-1)
-        if (
-            rank <= weekly_top_n
-            or country_code in WEEKLY_PROFILE_COUNTRY_CODES
-            or (db_path is not None and player_id not in existing_player_ids)
-        ):
+        is_missing_in_db = db_path is not None and player_id not in existing_player_ids
+        is_priority_group = rank <= weekly_top_n or country_code in WEEKLY_PROFILE_COUNTRY_CODES
+
+        if scope == PROFILE_SCOPE_INCREMENTAL:
+            if is_missing_in_db:
+                selected.append(row)
+                continue
+            if not is_priority_group:
+                continue
+            if not latest_points:
+                selected.append(row)
+                continue
+            prev_points = latest_points.get(player_id)
+            if prev_points is None or parse_int(row.get("points")) != prev_points:
+                selected.append(row)
+            continue
+
+        if is_priority_group or is_missing_in_db:
             selected.append(row)
     return selected
 
@@ -2075,6 +2197,30 @@ def open_profile_from_ranking_page(
     return profile_page, cleanup
 
 
+def _is_profile_cached_and_valid(
+    player: dict[str, Any],
+    profile_orig_dir: Path,
+    checkpoint: CheckpointStore,
+    category: str,
+) -> bool:
+    player_id = player.get("player_id")
+    if not player_id:
+        return False
+    ck_scrape = f"profile|{category}|player:{player_id}|scrape"
+    if not checkpoint.is_done(ck_scrape):
+        return False
+    safe_name = sanitize_filename(player.get("english_name", player.get("name", player_id)))
+    orig_path = profile_orig_dir / f"player_{player_id}_{safe_name}.json"
+    if not orig_path.exists():
+        return False
+    try:
+        profile_data = json.loads(orig_path.read_text(encoding="utf-8"))
+        validate_scraped_profile(profile_data, player_id)
+        return True
+    except Exception:
+        return False
+
+
 def refresh_profiles(
     page: Any,
     rankings: list[dict[str, Any]],
@@ -2087,6 +2233,8 @@ def refresh_profiles(
     profile_orig_dir.mkdir(parents=True, exist_ok=True)
     avatar_dir = Path(args.avatar_dir)
     avatar_dir.mkdir(parents=True, exist_ok=True)
+    resume = bool(getattr(args, "resume", False))
+    max_profiles = int(getattr(args, "max_profiles_per_run", 0) or 0)
 
     use_ranking_clicks = has_wr_ranking_table(page)
     if use_ranking_clicks:
@@ -2098,6 +2246,20 @@ def refresh_profiles(
     for idx, player in enumerate(rankings, 1):
         if not player.get("profile_url") or not player.get("player_id"):
             continue
+        if max_profiles > 0 and refreshed >= max_profiles:
+            if resume and _is_profile_cached_and_valid(player, profile_orig_dir, checkpoint, args.category):
+                continue
+            remaining = sum(
+                1
+                for item in rankings[idx - 1 :]
+                if item.get("profile_url")
+                and item.get("player_id")
+                and not (
+                    resume
+                    and _is_profile_cached_and_valid(item, profile_orig_dir, checkpoint, args.category)
+                )
+            )
+            raise ProfileBatchLimitReached(refreshed=refreshed, remaining=remaining)
         logger.info("[%d/%d] Refresh profile: %s (%s)", idx, len(rankings), player.get("name"), player.get("player_id"))
         opener = (
             (lambda target=player: open_profile_from_ranking_page(page, target, delay_cfg))
@@ -2113,14 +2275,14 @@ def refresh_profiles(
             avatar_dir,
             checkpoint=checkpoint,
             category=args.category,
-            resume=bool(getattr(args, 'resume', False)),
+            resume=resume,
             open_profile_page=opener,
         )
         if profile_data is None:
             raise RuntimeError(f"profile scrape failed for {player.get('name')} ({player.get('player_id')})")
         if scraped_now:
             refreshed += 1
-            if idx < len(rankings):
+            if idx < len(rankings) and not (max_profiles > 0 and refreshed >= max_profiles):
                 human_sleep(delay_cfg.min_player_gap_sec, delay_cfg.max_player_gap_sec, "between profile refreshes")
     return refreshed
 
@@ -2139,6 +2301,20 @@ def run(args: argparse.Namespace) -> int:
     checkpoint = CheckpointStore(Path(args.checkpoint))
     if args.force:
         checkpoint.reset()
+    elif not getattr(args, "ignore_cooldown", False):
+        cooldown = find_active_cooldown(checkpoint)
+        if cooldown is not None:
+            until_dt, cd_key, cd_reason = cooldown
+            remaining_sec = max(0, int((until_dt - datetime.now(timezone.utc)).total_seconds()))
+            logger.error(
+                "Cooldown active until %s UTC (%ds remaining) from %s (%s). "
+                "Aborting without sending requests (pass --ignore-cooldown to override).",
+                until_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                remaining_sec,
+                cd_key,
+                cd_reason,
+            )
+            return 4
     resume_output = None
     partial_resume_output = None
     if getattr(args, "resume", False) and not args.force:
@@ -2575,13 +2751,19 @@ def run(args: argparse.Namespace) -> int:
                 logger.info("Saved results ranking snapshot: %s", output_file)
 
             if not args.ranking_only:
-                scope = getattr(args, "profile_scope", None) or PROFILE_SCOPE_WEEKLY
-                profile_targets = select_profiles_to_refresh(rankings, scope, db_path=args.db_path)
+                scope = getattr(args, "profile_scope", None) or PROFILE_SCOPE_INCREMENTAL
+                profile_targets = select_profiles_to_refresh(
+                    rankings,
+                    scope,
+                    db_path=args.db_path,
+                    category=args.category,
+                )
                 logger.info(
-                    "Profile refresh scope=%s: selected %d/%d ranked players",
+                    "Profile refresh scope=%s: selected %d/%d ranked players (max_per_run=%s)",
                     scope,
                     len(profile_targets),
                     len(rankings),
+                    int(getattr(args, "max_profiles_per_run", 0) or 0) or "unlimited",
                 )
                 refreshed = refresh_profiles(page, profile_targets, args, delay_cfg, checkpoint)
                 logger.info("Profile refresh complete: %d scraped now", refreshed)
@@ -2619,6 +2801,15 @@ def run(args: argparse.Namespace) -> int:
                         },
                     )
                     logger.info("Saved augmented results ranking snapshot: %s", output_file)
+        except ProfileBatchLimitReached as exc:
+            logger.info(
+                "Profile batch limit reached: scraped %d this run, %d remaining. "
+                "Progress saved in checkpoint; re-run with --resume after waiting.",
+                exc.refreshed,
+                exc.remaining,
+            )
+            close_browser_page(via_cdp, browser, page)
+            return BATCH_LIMIT_EXIT_CODE
         except RiskControlTriggered as exc:
             try:
                 raise_if_results_risk(page)
@@ -2681,8 +2872,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--profile-scope",
         choices=PROFILE_SCOPE_CHOICES,
-        default=PROFILE_SCOPE_WEEKLY,
-        help="Which ranked players get a profile scrape: weekly=top100+CHN+players missing from DB, monthly=all ranked (default: weekly)",
+        default=PROFILE_SCOPE_INCREMENTAL,
+        help="Which ranked players get a profile scrape: incremental=DB missing + points-changed in top100/CHN (default), weekly=top100+CHN+DB missing, monthly=all ranked",
+    )
+    parser.add_argument(
+        "--max-profiles-per-run",
+        type=int,
+        default=8,
+        help="Maximum live profile scrapes per run before pausing cleanly (0=unlimited, default: 8)",
+    )
+    parser.add_argument(
+        "--ignore-cooldown",
+        action="store_true",
+        help="Bypass checkpoint resume_not_before cooldown check",
     )
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--resume", action="store_true", help="Reuse a completed results ranking snapshot from checkpoint and continue profiles")
@@ -2691,10 +2893,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--slow-mo", type=int, default=100)
     parser.add_argument("--cdp-port", type=int, default=9222)
     parser.add_argument("--cdp-only", action="store_true")
-    parser.add_argument("--min-delay", type=float, default=2.0)
-    parser.add_argument("--max-delay", type=float, default=5.0)
-    parser.add_argument("--min-player-gap", type=float, default=2.0)
-    parser.add_argument("--max-player-gap", type=float, default=5.0)
+    parser.add_argument("--min-delay", type=float, default=5.0)
+    parser.add_argument("--max-delay", type=float, default=10.0)
+    parser.add_argument("--min-player-gap", type=float, default=25.0)
+    parser.add_argument("--max-player-gap", type=float, default=45.0)
     return parser
 
 

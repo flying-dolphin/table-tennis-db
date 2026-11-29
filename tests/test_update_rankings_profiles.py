@@ -162,6 +162,48 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaises(pipeline.PipelineError):
                 pipeline.stage_scrape_rankings(self.args, state)
 
+    def test_batch_limit_exit_code_auto_sleeps_and_continues(self):
+        merged = self.root / 'merged.json'
+        merged.write_text(json.dumps({'rankings': []}), encoding='utf-8')
+        state = {
+            'run_id': 'batch-run',
+            'scope': 'incremental',
+            'stages': {
+                'scrape_rankings': {'meta': {'merged_file': str(merged)}},
+            },
+        }
+        with (
+            patch.object(pipeline, 'run_cmd', side_effect=[10, 0]) as command,
+            patch.object(pipeline.time, 'sleep') as sleep_mock,
+            patch.object(pipeline, 'missing_ranking_player_ids', return_value=set()),
+        ):
+            meta = pipeline.stage_scrape_profiles(self.args, state)
+        self.assertEqual(meta, {'scope': 'incremental'})
+        self.assertEqual(command.call_count, 2)
+        sleep_mock.assert_called_once_with(600.0)
+        cmd = command.call_args.args[0]
+        self.assertIn('--max-profiles-per-run', cmd)
+        self.assertIn('--min-player-gap', cmd)
+        self.assertIn('--profile-scope', cmd)
+        self.assertIn('incremental', cmd)
+
+    def test_batch_limit_exit_code_pauses_when_batch_wait_disabled(self):
+        self.args.batch_wait_minutes = 0
+        state = {
+            'run_id': 'batch-run',
+            'scope': 'incremental',
+            'stages': {
+                'scrape_rankings': {'meta': {'merged_file': str(self.root / 'merged.json')}},
+            },
+        }
+        with (
+            patch.object(pipeline, 'run_cmd', return_value=10),
+            patch.object(pipeline.time, 'sleep') as sleep_mock,
+        ):
+            with self.assertRaisesRegex(pipeline.PipelineError, '单次上限'):
+                pipeline.stage_scrape_profiles(self.args, state)
+        sleep_mock.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -157,9 +157,14 @@ def run(args: argparse.Namespace) -> int:
         weekly_file=str(weekly_file),
         db_path=args.db_path,
         aliases=args.aliases,
-        profile_scope=getattr(args, "profile_scope", "weekly"),
+        profile_scope=getattr(args, "profile_scope", "incremental"),
+        max_profiles_per_run=getattr(args, "max_profiles_per_run", 8),
+        ignore_cooldown=bool(getattr(args, "ignore_cooldown", False)),
     )
     rc = run_results(results_args)
+    if rc == 10:
+        logger.info("results.ittf.link profile refresh paused cleanly at batch limit (rc=%s)", rc)
+        return rc
     if rc != 0:
         logger.error("results.ittf.link ranking scrape failed with rc=%s", rc)
         return rc
@@ -227,9 +232,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ranking-only", action="store_true", help="Skip profile refresh after results ranking scrape")
     parser.add_argument(
         "--profile-scope",
-        choices=("weekly", "monthly"),
-        default="weekly",
-        help="Which ranked players get a profile scrape (default: weekly=top100+CHN; monthly=all ranked)",
+        choices=("incremental", "weekly", "monthly"),
+        default="incremental",
+        help="Which ranked players get a profile scrape (default: incremental=DB missing + points-changed in top100/CHN)",
+    )
+    parser.add_argument(
+        "--max-profiles-per-run",
+        type=int,
+        default=8,
+        help="Maximum live profile scrapes per run before pausing cleanly (0=unlimited, default: 8)",
+    )
+    parser.add_argument(
+        "--ignore-cooldown",
+        action="store_true",
+        help="Bypass checkpoint resume_not_before cooldown check",
     )
     parser.add_argument("--resume", action="store_true", help="Reuse completed ranking snapshots and continue profile refresh")
     parser.add_argument("--force", action="store_true", help="Ignore checkpoints and existing products; start a fresh scrape")
@@ -237,10 +253,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--slow-mo", type=int, default=100)
     parser.add_argument("--cdp-port", type=int, default=9222)
     parser.add_argument("--cdp-only", action="store_true")
-    parser.add_argument("--min-delay", type=float, default=2.0)
-    parser.add_argument("--max-delay", type=float, default=5.0)
-    parser.add_argument("--min-player-gap", type=float, default=2.0)
-    parser.add_argument("--max-player-gap", type=float, default=5.0)
+    parser.add_argument("--min-delay", type=float, default=5.0)
+    parser.add_argument("--max-delay", type=float, default=10.0)
+    parser.add_argument("--min-player-gap", type=float, default=25.0)
+    parser.add_argument("--max-player-gap", type=float, default=45.0)
     return parser
 
 

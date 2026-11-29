@@ -32,6 +32,45 @@ def database_player_ids(db_path: Path | str) -> set[int]:
         connection.close()
 
 
+def database_latest_ranking_points(db_path: Path | str, category: str = "women") -> dict[int, int]:
+    """Return {player_id: points} from the latest stored ranking snapshot."""
+    path = Path(db_path)
+    if not path.is_file():
+        return {}
+    category_map = {
+        "women": "women_singles",
+        "men": "men_singles",
+    }
+    db_category = category_map.get((category or "women").lower(), category)
+    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        row = connection.execute(
+            """
+            SELECT snapshot_id
+            FROM ranking_snapshots
+            WHERE category = ?
+            ORDER BY ranking_date DESC, snapshot_id DESC
+            LIMIT 1
+            """,
+            (db_category,),
+        ).fetchone()
+        if not row:
+            return {}
+        snapshot_id = int(row[0])
+        return {
+            int(entry[0]): int(entry[1])
+            for entry in connection.execute(
+                "SELECT player_id, points FROM ranking_entries WHERE snapshot_id = ?",
+                (snapshot_id,),
+            )
+            if entry[0] is not None and entry[1] is not None
+        }
+    except sqlite3.Error:
+        return {}
+    finally:
+        connection.close()
+
+
 def ranking_player_ids(ranking_file: Path | str) -> set[int]:
     payload = json.loads(Path(ranking_file).read_text(encoding="utf-8"))
     return {
