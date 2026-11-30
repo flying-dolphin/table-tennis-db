@@ -121,7 +121,13 @@ def fetch_json(url: str, retries: int = 4, backoff: float = 1.5) -> bytes | None
                 if resp.status == 204:
                     return None
                 return resp.read()
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code >= 500 or exc.code == 429:
+                if attempt < retries:
+                    time.sleep(backoff**attempt)
+                    continue
+                break
             return None
         except Exception as exc:
             last_err = exc

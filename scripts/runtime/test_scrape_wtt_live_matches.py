@@ -1,9 +1,12 @@
 import copy
+import io
 import inspect
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -629,6 +632,250 @@ class OfficialResultMergeTests(unittest.TestCase):
         self.assertEqual(matches[0]["source_status"], "LIVE")
         self.assertEqual(matches[0]["score"], "2-0")
         self.assertEqual(len(matches[0]["individual_matches"]), 1)
+
+    def test_fetch_live_match_ids_prefers_running_events_and_falls_back_to_legacy(self):
+        running_items = [{"e": "3378", "d": "TTEXTEAM--------------GP0100130000--------", "s": "Mixed Team"}]
+        seen_paths = []
+
+        def fake_running_ok(path, retries=2):
+            seen_paths.append(path)
+            return live.JsonFetchResult(url=f"{live.CDN_BASE}{path}", ok=True, payload=running_items, error=None)
+
+        with patch.object(live, "fetch_cdn_json_result", side_effect=fake_running_ok):
+            result = live.fetch_live_match_ids(3378)
+
+        self.assertEqual(result, running_items)
+        self.assertEqual(len(seen_paths), 1)
+        self.assertIn("/websitestaticapifiles/running-events/3378/3378_livematchids.json?q=", seen_paths[0])
+
+        fallback_paths = []
+
+        def fake_running_404(path, retries=2):
+            fallback_paths.append(path)
+            if "/running-events/" in path:
+                return live.JsonFetchResult(url=f"{live.CDN_BASE}{path}", ok=False, payload=None, error="HTTPError: 404")
+            return live.JsonFetchResult(
+                url=f"{live.CDN_BASE}{path}",
+                ok=True,
+                payload=[{"documentCode": "LEGACY-1"}],
+                error=None,
+            )
+
+        with patch.object(live, "fetch_cdn_json_result", side_effect=fake_running_404):
+            fallback_result = live.fetch_live_match_ids(3242)
+
+        self.assertEqual(fallback_result, [{"documentCode": "LEGACY-1"}])
+        self.assertEqual(len(fallback_paths), 2)
+        self.assertIn("/running-events/3242/", fallback_paths[0])
+        self.assertIn("/websitestaticapifiles/3242/3242_livematchids.json", fallback_paths[1])
+
+    def test_scrape_accepts_compact_d_field_in_running_events_livematchids(self):
+        live_card = {
+            "documentCode": "TTEXTEAM--------------GP0100130000--------",
+            "subEventName": "Mixed Teams",
+            "resultStatus": "LIVE",
+            "teamMatchScoresSummary": "6-2",
+            "competitiors": [
+                {"competitiorName": "KOR", "competitiorOrg": "KOR"},
+                {"competitiorName": "SWE", "competitiorOrg": "SWE"},
+            ],
+        }
+        with (
+            patch.object(
+                live,
+                "fetch_live_match_ids",
+                return_value=[{"e": "3378", "d": "TTEXTEAM--------------GP0100130000--------"}],
+            ),
+            patch.object(live, "fetch_matchdata_card", return_value=live_card) as fetch_card,
+        ):
+            matches, _, live_count = live.scrape_event_matches(3378, include_official=False)
+
+        fetch_card.assert_called_once_with(3378, "TTEXTEAM--------------GP0100130000")
+        self.assertEqual(live_count, 1)
+        self.assertEqual(matches[0]["score"], "6-2")
+
+    def test_fetch_matchdata_card_uses_utc_timestamp_and_falls_back_to_cms_on_empty_rubbers(self):
+        cdn_empty_shell = {
+            "documentCode": "TTEXTEAM--------------GP0200110000--------",
+            "resultStatus": "LIVE",
+            "teamMatchScoresSummary": "5-3",
+            "teamParentData": {
+                "extended_info": {
+                    "matches": [
+                        {"value": "TTEXTEAM--------------GP0200110001--------", "match_result": None},
+                        {"value": "TTEXTEAM--------------GP0200110002--------", "match_result": None},
+                    ]
+                }
+            },
+        }
+        cms_complete = {
+            "documentCode": "TTEXTEAM--------------GP0200110000--------",
+            "resultStatus": "LIVE",
+            "teamMatchScoresSummary": "5-3",
+            "teamParentData": {
+                "extended_info": {
+                    "matches": [
+                        {
+                            "value": "TTEXTEAM--------------GP0200110001--------",
+                            "match_result": {
+                                "documentCode": "TTEXTEAM--------------GP0200110001--------",
+                                "resultStatus": "OFFICIAL",
+                                "overallScores": "3-0",
+                                "gameScores": "11-7,11-9,11-8",
+                                "competitiors": [
+                                    {"competitiorName": "Player A", "competitiorOrg": "RUS"},
+                                    {"competitiorName": "Player B", "competitiorOrg": "POL"},
+                                ],
+                            },
+                        },
+                        {
+                            "value": "TTEXTEAM--------------GP0200110002--------",
+                            "match_result": {
+                                "documentCode": "TTEXTEAM--------------GP0200110002--------",
+                                "resultStatus": "LIVE",
+                                "overallScores": "1-1",
+                                "gameScores": "8-11,11-5,5-9",
+                                "competitiors": [
+                                    {"competitiorName": "Player C", "competitiorOrg": "RUS"},
+                                    {"competitiorName": "Player D", "competitiorOrg": "POL"},
+                                ],
+                            },
+                        },
+                    ]
+                }
+            },
+        }
+        seen_paths = []
+
+        def fake_cdn(path, retries=2):
+            seen_paths.append(path)
+            return cdn_empty_shell
+
+        with (
+            patch.object(live, "utc_cache_bust_token", return_value="2026-11-30T11:01:52.000Z"),
+            patch.object(live, "fetch_cdn_json", side_effect=fake_cdn),
+            patch.object(live, "fetch_cms_match_card_details", return_value=cms_complete) as cms_mock,
+        ):
+            card = live.fetch_matchdata_card(3378, "TTEXTEAM--------------GP0200110000")
+
+        self.assertEqual(
+            seen_paths,
+            ["/matchdata/3378/TTEXTEAM--------------GP0200110000--------.json?q=2026-11-30T11:01:52.000Z"],
+        )
+        cms_mock.assert_called_once_with(3378, "TTEXTEAM--------------GP0200110000")
+        self.assertIs(card, cms_complete)
+
+    def test_fetch_recent_official_uses_minimal_cdn_and_skips_existing_official_codes(self):
+        minimal_payload = [
+            {"documentCode": "TTEXTEAM--------------GP0100120000--------", "fullResults": "OFFICIAL"},
+            {"documentCode": "TTEXTEAM--------------GP0100010000--------", "fullResults": "OFFICIAL"},
+        ]
+        new_card = {
+            "documentCode": "TTEXTEAM--------------GP0100120000--------",
+            "resultStatus": "OFFICIAL",
+            "teamMatchScoresSummary": "8-1",
+        }
+
+        def fake_cdn_result(path, retries=2):
+            if "take_10" in path:
+                return live.JsonFetchResult(url=f"{live.CDN_BASE}{path}", ok=False, payload=None, error="HTTPError: 404")
+            if "officialresult_minimal.json" in path:
+                return live.JsonFetchResult(url=f"{live.CDN_BASE}{path}", ok=True, payload=minimal_payload, error=None)
+            raise AssertionError(f"unexpected path: {path}")
+
+        with (
+            patch.object(live, "fetch_cdn_json_result", side_effect=fake_cdn_result),
+            patch.object(live, "fetch_matchdata_card", return_value=new_card) as fetch_card,
+            patch.object(live, "fetch_all_official_results") as full_fallback,
+        ):
+            result = live.fetch_recent_official(
+                3378,
+                existing_official_codes={"TTEXTEAM--------------GP0100010000"},
+            )
+
+        self.assertFalse(result.degraded)
+        self.assertEqual(result.selected_source, "officialresult_minimal")
+        self.assertEqual(result.items, [new_card])
+        self.assertEqual(result.sources["officialresult_minimal"]["total"], 2)
+        self.assertEqual(result.sources["officialresult_minimal"]["candidate_count"], 1)
+        fetch_card.assert_called_once_with(3378, "TTEXTEAM--------------GP0100120000")
+        full_fallback.assert_not_called()
+
+    def test_load_existing_official_codes_requires_rubbers_for_non_walkover_team_ties(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "ittf.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.executescript(
+                """
+                CREATE TABLE current_event_team_ties (
+                    current_team_tie_id INTEGER PRIMARY KEY,
+                    event_id INTEGER,
+                    external_match_code TEXT,
+                    status TEXT,
+                    source_status TEXT,
+                    match_score TEXT
+                );
+                CREATE TABLE current_event_matches (
+                    current_match_id INTEGER PRIMARY KEY,
+                    event_id INTEGER,
+                    current_team_tie_id INTEGER,
+                    external_match_code TEXT,
+                    status TEXT,
+                    source_status TEXT,
+                    match_score TEXT
+                );
+                INSERT INTO current_event_team_ties VALUES
+                    (1, 3378, 'TIE-DONE', 'completed', 'OFFICIAL', '8-1'),
+                    (2, 3378, 'TIE-NO-RUBBERS', 'completed', 'OFFICIAL', '8-2'),
+                    (3, 3378, 'TIE-WO', 'walkover', 'OFFICIAL', '8-0'),
+                    (4, 3378, 'TIE-LIVE', 'live', 'LIVE', '5-1');
+                INSERT INTO current_event_matches VALUES
+                    (10, 3378, 1, 'TIE-DONE::R1', 'completed', 'OFFICIAL', '3-0'),
+                    (11, 3378, NULL, 'INDIV-DONE', 'completed', 'OFFICIAL', '3-1'),
+                    (12, 3378, NULL, 'INDIV-LIVE', 'live', 'LIVE', '1-1');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            codes = live.load_existing_official_codes(db_path, 3378)
+
+        self.assertEqual(codes, {"TIE-DONE", "TIE-WO", "INDIV-DONE"})
+
+    def test_main_prints_degradation_warnings_to_stdout(self):
+        official_result = live.RecentOfficialResult(
+            items=[],
+            selected_source=None,
+            sources={
+                "take_10": {"ok": False, "error": "HTTPError: 404"},
+                "officialresult_minimal": {"ok": False, "error": "HTTPError: 404"},
+                "full_official_fallback": {"ok": False, "error": "upstream unavailable"},
+            },
+            degraded=True,
+        )
+        stdout = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            argv = [
+                "scrape_wtt_live_matches.py",
+                "--event-id",
+                "3378",
+                "--live-event-data-root",
+                tmp_dir,
+                "--db-path",
+                str(Path(tmp_dir) / "missing.db"),
+                "--include-official",
+            ]
+            with (
+                patch.object(sys, "argv", argv),
+                patch.object(live, "scrape_event_matches", return_value=([], official_result, 0)),
+                redirect_stdout(stdout),
+            ):
+                rc = live.main()
+
+        self.assertEqual(rc, 0)
+        output = stdout.getvalue()
+        self.assertIn("WARNING: Official results are unavailable", output)
+        self.assertIn("WARNING source=full_official_fallback error=upstream unavailable", output)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import brotli
 
 from wtt_scrape_shared import (
+    API_BASE,
     DEFAULT_LIVE_EVENT_DATA_DIR,
     PROJECT_ROOT,
     build_schedule_unit_index,
@@ -34,6 +35,7 @@ SCHEDULE_LIVE_LOOKBACK = timedelta(hours=4)
 SCHEDULE_LIVE_LOOKAHEAD = timedelta(minutes=15)
 SCHEDULE_PROBE_LIVE_STATUSES = {"LIVE", "INTERMEDIATE", "RUNNING", "DISPLAYED"}
 SCHEDULE_PROBE_FINAL_STATUSES = {"OFFICIAL", "COMPLETED", "FINISHED"}
+RECENT_OFFICIAL_LIMIT = 10
 
 CDN_BASE = "https://wtt-web-frontdoor-withoutcache-cqakg0andqf5hchn.a01.azurefd.net"
 CDN_HEADERS = {
@@ -79,8 +81,11 @@ def decode_response_body(response: Any, body: bytes) -> bytes:
     return body
 
 
-def fetch_cdn_json_result(path: str, retries: int = 2) -> JsonFetchResult:
-    url = f"{CDN_BASE}{path}"
+def utc_cache_bust_token() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def fetch_json_url_result(url: str, retries: int = 2) -> JsonFetchResult:
     for attempt in range(1, retries + 1):
         try:
             req = urllib.request.Request(url, headers=CDN_HEADERS)
@@ -119,6 +124,10 @@ def fetch_cdn_json_result(path: str, retries: int = 2) -> JsonFetchResult:
     )
 
 
+def fetch_cdn_json_result(path: str, retries: int = 2) -> JsonFetchResult:
+    return fetch_json_url_result(f"{CDN_BASE}{path}", retries=retries)
+
+
 def fetch_cdn_json(path: str, retries: int = 2) -> Any:
     result = fetch_cdn_json_result(path, retries=retries)
     return result.payload if result.ok else None
@@ -133,12 +142,29 @@ def fetch_live_events_index() -> list[dict[str, Any]]:
     return []
 
 
+def extract_live_match_entry_code(entry: Any) -> str:
+    if not isinstance(entry, dict):
+        return ""
+    return normalize_match_code(
+        entry.get("documentCode")
+        or entry.get("DocumentCode")
+        or entry.get("d")
+    )
+
+
 def fetch_live_match_ids(event_id: int) -> list[dict[str, Any]]:
-    payload = fetch_cdn_json(
+    running_result = fetch_cdn_json_result(
+        f"/websitestaticapifiles/running-events/{event_id}/{event_id}_livematchids.json"
+        f"?q={utc_cache_bust_token()}&EventId={event_id}"
+    )
+    if running_result.ok and isinstance(running_result.payload, list):
+        return running_result.payload
+
+    legacy_payload = fetch_cdn_json(
         f"/websitestaticapifiles/{event_id}/{event_id}_livematchids.json?EventId={event_id}"
     )
-    if isinstance(payload, list):
-        return payload
+    if isinstance(legacy_payload, list):
+        return legacy_payload
     return []
 
 
@@ -151,7 +177,11 @@ def fetch_take_10_official(event_id: int) -> list[dict[str, Any]]:
     return []
 
 
-def fetch_recent_official(event_id: int) -> RecentOfficialResult:
+def fetch_recent_official(
+    event_id: int,
+    *,
+    existing_official_codes: set[str] | None = None,
+) -> RecentOfficialResult:
     take_10 = fetch_cdn_json_result(
         f"/websitestaticapifiles/{event_id}/{event_id}_take_10_official_results.json"
     )
@@ -179,6 +209,75 @@ def fetch_recent_official(event_id: int) -> RecentOfficialResult:
             degraded=False,
         )
 
+    minimal = fetch_cdn_json_result(
+        f"/websitecacheddata/{event_id}/officialresult/officialresult_minimal.json"
+        f"?q={utc_cache_bust_token()}"
+    )
+    minimal_valid = minimal.ok and isinstance(minimal.payload, list)
+    minimal_error = minimal.error
+    if minimal.ok and not isinstance(minimal.payload, list):
+        minimal_error = (
+            "expected list payload, "
+            f"got {type(minimal.payload).__name__}"
+        )
+
+    minimal_items: list[dict[str, Any]] = []
+    if minimal_valid:
+        seen_minimal_codes: set[str] = set()
+        candidate_codes: list[str] = []
+        for entry in minimal.payload:
+            if not isinstance(entry, dict):
+                continue
+            code = normalize_match_code(entry.get("documentCode") or entry.get("d"))
+            if not code or code in seen_minimal_codes:
+                continue
+            seen_minimal_codes.add(code)
+            if existing_official_codes is not None and code in existing_official_codes:
+                continue
+            candidate_codes.append(code)
+            if len(candidate_codes) >= RECENT_OFFICIAL_LIMIT:
+                break
+
+        failed_count = 0
+        for code in candidate_codes:
+            card = fetch_matchdata_card(event_id, code)
+            if isinstance(card, dict):
+                minimal_items.append(card)
+            else:
+                failed_count += 1
+
+        minimal_complete = failed_count == 0
+        if not minimal_complete:
+            minimal_error = (
+                f"failed to fetch {failed_count}/{len(candidate_codes)} matchdata card(s)"
+            )
+        sources["officialresult_minimal"] = {
+            "url": minimal.url,
+            "ok": minimal_complete,
+            "total": len(minimal.payload),
+            "candidate_count": len(candidate_codes),
+            "count": len(minimal_items),
+            "failed_count": failed_count,
+            "error": minimal_error,
+        }
+        if minimal_complete:
+            return RecentOfficialResult(
+                items=minimal_items,
+                selected_source="officialresult_minimal",
+                sources=sources,
+                degraded=False,
+            )
+    else:
+        sources["officialresult_minimal"] = {
+            "url": minimal.url,
+            "ok": False,
+            "total": 0,
+            "candidate_count": 0,
+            "count": 0,
+            "failed_count": 0,
+            "error": minimal_error,
+        }
+
     fallback_meta, fallback_items = fetch_all_official_results(event_id)
     fallback_valid = bool(fallback_meta.get("ok")) and isinstance(fallback_items, list)
     fallback_error = fallback_meta.get("error")
@@ -205,8 +304,8 @@ def fetch_recent_official(event_id: int) -> RecentOfficialResult:
             degraded=False,
         )
     return RecentOfficialResult(
-        items=[],
-        selected_source=None,
+        items=minimal_items,
+        selected_source="officialresult_minimal" if minimal_items else None,
         sources=sources,
         degraded=True,
     )
@@ -217,13 +316,43 @@ def full_document_code(value: str | None) -> str:
     return normalized + ("-" * max(0, 42 - len(normalized)))
 
 
+def has_incomplete_team_rubbers(card: dict[str, Any]) -> bool:
+    team_parent = card.get("teamParentData") or card.get("TeamParentData")
+    if not isinstance(team_parent, dict):
+        return False
+    extended_info = team_parent.get("extended_info") or team_parent.get("ExtendedInfo")
+    if not isinstance(extended_info, dict):
+        return False
+    raw_matches = extended_info.get("matches") or extended_info.get("Matches")
+    if not isinstance(raw_matches, list) or not raw_matches:
+        return False
+    return len(extract_team_individual_matches(card)) < len(raw_matches)
+
+
+def fetch_cms_match_card_details(event_id: int, match_code: str) -> dict[str, Any] | None:
+    doc_code = full_document_code(match_code)
+    result = fetch_json_url_result(
+        f"{API_BASE}/GetMatchCardDetails/{event_id}/{doc_code}",
+        retries=1,
+    )
+    if result.ok and isinstance(result.payload, dict):
+        return result.payload
+    return None
+
+
 def fetch_matchdata_card(event_id: int, match_code: str) -> dict[str, Any] | None:
     doc_code = full_document_code(match_code)
-    path = f"/matchdata/{event_id}/{doc_code}.json?q={time.strftime('%Y-%m-%d')}"
+    path = f"/matchdata/{event_id}/{doc_code}.json?q={utc_cache_bust_token()}"
     payload = fetch_cdn_json(path)
-    if isinstance(payload, dict):
-        return payload
-    return None
+    if not isinstance(payload, dict):
+        return None
+    if has_incomplete_team_rubbers(payload):
+        cms_card = fetch_cms_match_card_details(event_id, match_code)
+        if isinstance(cms_card, dict) and len(extract_team_individual_matches(cms_card)) > len(
+            extract_team_individual_matches(payload)
+        ):
+            return cms_card
+    return payload
 
 
 def sub_event_code_from_name(name: str | None) -> str | None:
@@ -467,6 +596,61 @@ def select_schedule_live_candidates(
     return [code for _, code in candidates]
 
 
+def load_existing_official_codes(db_path: Path | None, event_id: int) -> set[str] | None:
+    if db_path is None or not db_path.exists():
+        return None
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(str(db_path))
+        codes: set[str] = set()
+        tie_rows = conn.execute(
+            """
+            SELECT t.external_match_code
+            FROM current_event_team_ties t
+            WHERE t.event_id = ?
+              AND t.status IN ('completed', 'walkover')
+              AND LOWER(COALESCE(t.source_status, '')) IN ('official', 'completed')
+              AND t.match_score IS NOT NULL
+              AND (
+                t.status = 'walkover'
+                OR EXISTS (
+                  SELECT 1
+                  FROM current_event_matches m
+                  WHERE m.current_team_tie_id = t.current_team_tie_id
+                )
+              )
+            """,
+            (event_id,),
+        ).fetchall()
+        for (raw_code,) in tie_rows:
+            code = normalize_match_code(raw_code)
+            if code:
+                codes.add(code)
+
+        match_rows = conn.execute(
+            """
+            SELECT m.external_match_code
+            FROM current_event_matches m
+            WHERE m.event_id = ?
+              AND m.current_team_tie_id IS NULL
+              AND m.status IN ('completed', 'walkover')
+              AND LOWER(COALESCE(m.source_status, '')) IN ('official', 'completed')
+              AND m.match_score IS NOT NULL
+            """,
+            (event_id,),
+        ).fetchall()
+        for (raw_code,) in match_rows:
+            code = normalize_match_code(raw_code)
+            if code:
+                codes.add(code)
+    except sqlite3.Error:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    return codes
+
+
 def scrape_event_matches(
     event_id: int,
     *,
@@ -474,6 +658,7 @@ def scrape_event_matches(
     schedule_payload: Any = None,
     event_time_zone: str | None = None,
     now_utc: datetime | None = None,
+    existing_official_codes: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], RecentOfficialResult, int]:
     schedule_unit_index = build_schedule_unit_index(schedule_payload) if schedule_payload else {}
 
@@ -482,7 +667,7 @@ def scrape_event_matches(
 
     live_ids = fetch_live_match_ids(event_id)
     for entry in live_ids:
-        code = normalize_match_code(entry.get("documentCode"))
+        code = extract_live_match_entry_code(entry)
         if not code or code in seen_codes:
             continue
 
@@ -500,7 +685,13 @@ def scrape_event_matches(
     official_matches: list[dict[str, Any]] = []
     seen_official_codes: set[str] = set()
     if include_official:
-        official_result = fetch_recent_official(event_id)
+        if existing_official_codes is not None:
+            official_result = fetch_recent_official(
+                event_id,
+                existing_official_codes=existing_official_codes,
+            )
+        else:
+            official_result = fetch_recent_official(event_id)
         for item in official_result.items:
             if not isinstance(item, dict):
                 continue
@@ -539,7 +730,7 @@ def scrape_event_matches(
     # even while per-match static matchdata cards are live on the CDN.
     schedule_candidates = select_schedule_live_candidates(
         schedule_unit_index,
-        excluded_codes=seen_codes | seen_official_codes,
+        excluded_codes=seen_codes | seen_official_codes | (existing_official_codes or set()),
         now_utc=now_utc or datetime.now(timezone.utc),
         event_time_zone=event_time_zone,
     )
@@ -686,13 +877,16 @@ def main() -> int:
 
     schedule_payload = load_local_schedule_payload(event_dir)
     schedule_cache_used = bool(schedule_payload)
-    event_time_zone = load_event_time_zone(args.db_path.resolve(), args.event_id)
+    resolved_db_path = args.db_path.resolve()
+    event_time_zone = load_event_time_zone(resolved_db_path, args.event_id)
+    existing_official_codes = load_existing_official_codes(resolved_db_path, args.event_id)
 
     matches, official_result, live_matches_count = scrape_event_matches(
         args.event_id,
         include_official=bool(args.include_official),
         schedule_payload=schedule_payload,
         event_time_zone=event_time_zone,
+        existing_official_codes=existing_official_codes,
     )
 
     summary = write_outputs(
@@ -705,10 +899,24 @@ def main() -> int:
         with_debug_files=bool(args.with_debug_files),
     )
 
+    official_source_note = ""
+    if args.include_official:
+        official_source_note = f", official_source={summary['selected_official_source'] or 'none'}"
     print(
         f"  [cdn_live_matches] ✓ {len(matches)} matches "
-        f"({sum(1 for m in matches if m.get('score') and m.get('games'))} with scores + games)"
+        f"({sum(1 for m in matches if m.get('score') and m.get('games'))} with scores + games"
+        f"{official_source_note})"
     )
+    if summary.get("degraded") or summary.get("warnings"):
+        for warning in summary.get("warnings") or []:
+            print(f"  [cdn_live_matches] WARNING: {warning}")
+        for source_name, meta in (summary.get("official_sources") or {}).items():
+            if not isinstance(meta, dict) or meta.get("ok"):
+                continue
+            print(
+                f"  [cdn_live_matches] WARNING source={source_name} "
+                f"error={meta.get('error') or 'unavailable'}"
+            )
     print()
     print(f"Done: {len(summary['files'])} file(s), {len(summary['errors'])} error(s)")
     return 0 if not summary["errors"] else 1

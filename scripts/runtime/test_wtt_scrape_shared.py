@@ -1,7 +1,9 @@
+import io
 import sys
 import unittest
+import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 RUNTIME_DIR = Path(__file__).resolve().parent
@@ -195,6 +197,40 @@ class WttScrapeSharedTests(unittest.TestCase):
         self.assertEqual(1, len(rubbers))
         self.assertEqual(rubbers[0]["match_score"], "2-0")
         self.assertEqual(rubbers[0]["games"], ["11-5", "11-8"])
+
+    def test_fetch_json_retries_on_http_500_and_succeeds(self):
+        http_500 = urllib.error.HTTPError(
+            "https://example.test/api", 500, "Internal Server Error", {}, io.BytesIO(b"")
+        )
+        ok_resp = MagicMock()
+        ok_resp.status = 200
+        ok_resp.read.return_value = b'{"ok": true}'
+        ok_resp.__enter__.return_value = ok_resp
+
+        with (
+            patch.object(shared.urllib.request, "urlopen", side_effect=[http_500, ok_resp]) as mocked,
+            patch.object(shared.time, "sleep") as sleep_mock,
+        ):
+            body = shared.fetch_json("https://example.test/api", retries=3, backoff=1.0)
+
+        self.assertEqual(body, b'{"ok": true}')
+        self.assertEqual(mocked.call_count, 2)
+        sleep_mock.assert_called_once()
+
+    def test_fetch_json_does_not_retry_on_http_404(self):
+        http_404 = urllib.error.HTTPError(
+            "https://example.test/missing", 404, "Not Found", {}, io.BytesIO(b"")
+        )
+
+        with (
+            patch.object(shared.urllib.request, "urlopen", side_effect=http_404) as mocked,
+            patch.object(shared.time, "sleep") as sleep_mock,
+        ):
+            body = shared.fetch_json("https://example.test/missing", retries=3, backoff=1.0)
+
+        self.assertIsNone(body)
+        self.assertEqual(mocked.call_count, 1)
+        sleep_mock.assert_not_called()
 
 
 if __name__ == "__main__":
