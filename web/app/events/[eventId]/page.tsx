@@ -542,23 +542,48 @@ function subEventLabel(subEvent: { code: string; nameZh: string | null } | undef
   return formatSubEventLabel(subEvent?.code, subEvent?.nameZh);
 }
 
-function isDoublesSubEvent(code: string, label: string) {
-  const text = `${code} ${label}`.toUpperCase();
-  return code === "WD" || code === "MD" || code === "XD" || code === "XT" || text.includes("双打") || text.includes("MIXED");
+const TEAM_SUB_EVENT_CODE_RE = /^(?:U\d+)?(?:WT|MT|XT)$|^[CJ](?:G|B|X)T$/;
+const XT_SUB_EVENT_CODE_RE = /^(?:U\d+)?XT$|^[CJ]XT$/;
+const DOUBLES_SUB_EVENT_CODE_RE = /^(?:U\d+)?(?:WD|MD|XD)$|^[CJ](?:G|B|X)D$/;
+
+function isTeamSubEvent(code: string, label: string) {
+  const normalizedCode = code.trim().toUpperCase();
+  if (TEAM_SUB_EVENT_CODE_RE.test(normalizedCode)) return true;
+  const text = `${normalizedCode} ${label}`.toUpperCase();
+  return text.includes("TEAM") || text.includes("团体") || text.includes("团队");
 }
 
 function isXTSubEvent(code: string, label: string) {
-  return code === "XT";
+  const normalizedCode = code.trim().toUpperCase();
+  if (XT_SUB_EVENT_CODE_RE.test(normalizedCode)) return true;
+  const text = `${normalizedCode} ${label}`.toUpperCase();
+  return text.includes("MIXED TEAM") || text.includes("混团") || text.includes("混合团");
+}
+
+function isDoublesSubEvent(code: string, label: string) {
+  if (isTeamSubEvent(code, label)) return false;
+  const normalizedCode = code.trim().toUpperCase();
+  if (DOUBLES_SUB_EVENT_CODE_RE.test(normalizedCode)) return true;
+  const text = `${normalizedCode} ${label}`.toUpperCase();
+  return text.includes("双打") || text.includes("DOUBLES") || text.includes("MIXED");
 }
 
 function supportsChampionRosterTab(code: string) {
-  return code === "WT" || code === "MT" || code === "XT";
+  return isTeamSubEvent(code, "");
 }
 
-function isTeamSubEvent(code: string, label: string) {
-  if (code === "WT" || code === "MT" || code === "XT") return true;
-  const text = `${code} ${label}`.toUpperCase();
-  return text.includes("TEAM") || text.includes("团体");
+function visualTextWidth(text: string) {
+  let width = 0;
+  for (const char of text) {
+    width += /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(char) ? 2 : 1;
+  }
+  return width;
+}
+
+function formatTeamChampionRoster(names: string[], maxVisible: number = 3) {
+  if (names.length === 0) return null;
+  const visible = names.slice(0, maxVisible).join(" · ");
+  return names.length > maxVisible ? `${visible} 等${names.length}人` : visible;
 }
 
 function truncateChineseName(name: string, maxChars: number = 4) {
@@ -849,7 +874,6 @@ function SubEventTabs({
 function ChampionBanner({
   champion,
   subEvent,
-  rounds,
 }: {
   champion: EventChampion | null;
   subEvent: EventDetail["subEvents"][number] | undefined;
@@ -867,20 +891,37 @@ function ChampionBanner({
   const isTeam = isTeamSubEvent(subEvent?.code ?? "", label);
   const isDoubles = !isTeam && isDoublesSubEvent(subEvent?.code ?? "", label);
   const isXT = isXTSubEvent(subEvent?.code ?? "", label);
-  const championPath = findChampionMatch(rounds, championNames);
-  const isTeamHeadline = isTeam
-    ? countries[0] || champion?.championCountryCode || championNames[0] || "冠军待补"
-    : championNames.map((name) => truncateChineseName(name, 4)).join(" / ") || "冠军待补";
+  const showSingleStyle = !isTeam && !isDoubles && !isXT && championNames.length <= 1;
+  const showSingleAvatar = Boolean(champion?.players[0] && showSingleStyle && championNames.length === 1);
+
+  const teamCode = countries[0] || champion?.championCountryCode || null;
+  const hasTeamHeadline = (isTeam || isXT) && Boolean(teamCode);
+  const headlineText = isXT && countries.length > 0
+    ? countries.join(" / ")
+    : isTeam
+      ? teamCode || championNames.join(" / ") || "冠军待补"
+      : championNames.join(" / ") || "冠军待补";
+  const teamRosterSummary = hasTeamHeadline ? formatTeamChampionRoster(championNames, 3) : null;
   const subtitle = `${label}冠军`;
+
+  const textWidth = visualTextWidth(headlineText);
+  const shortLimit = showSingleAvatar ? 8 : 10;
+  const mediumLimit = showSingleAvatar ? 13 : 18;
+  const headlineSizeClass =
+    textWidth <= shortLimit
+      ? "truncate text-[1.45rem] leading-tight sm:text-[1.7rem]"
+      : textWidth <= mediumLimit
+        ? "truncate text-[1.08rem] leading-snug sm:text-[1.28rem]"
+        : "line-clamp-2 break-words text-center text-[0.92rem] leading-snug sm:text-[1.04rem]";
 
   return (
     <div className="relative pt-4">
-      <div className="relative overflow-hidden rounded-[1.5rem] bg-[linear-gradient(90deg,#dfeafe_0%,#d9e7ff_55%,#d5e1ff_100%)] pl-[104px] pr-3 shadow-[0_14px_28px_rgba(144,166,201,0.16)] py-1 sm:pl-[120px]">
+      <div className="relative overflow-hidden rounded-[1.5rem] bg-[linear-gradient(90deg,#dfeafe_0%,#d9e7ff_55%,#d5e1ff_100%)] pl-[104px] pr-3 py-1.5 shadow-[0_14px_28px_rgba(144,166,201,0.16)] sm:pl-[120px] sm:pr-4">
         <div className="absolute inset-y-0 left-0 w-32 bg-[radial-gradient(circle_at_18%_50%,rgba(255,255,255,0.95),transparent_60%)]" />
         <div className="absolute -left-6 bottom-0 h-20 w-20 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.85),transparent_72%)]" />
         <div className="absolute right-0 top-0 h-full w-36 bg-[radial-gradient(circle_at_85%_20%,rgba(255,255,255,0.38),transparent_58%)]" />
-        <div className="relative flex min-h-[64px] sm:min-h-[72px] items-center gap-3">
-          {champion?.players[0] && !isDoubles && !isTeam && !isXT ? (
+        <div className="relative flex min-h-[64px] items-center gap-3 sm:min-h-[72px]">
+          {showSingleAvatar && champion?.players[0] ? (
             <PlayerAvatar
               key={`${champion.players[0].playerId}-${champion.players[0].avatarFile ?? "no-avatar"}`}
               player={champion.players[0]}
@@ -889,9 +930,9 @@ function ChampionBanner({
             />
           ) : null}
 
-          <div className="flex min-w-0 flex-1 flex-col items-center justify-center">
-            <div className="flex items-center gap-1 text-[#466cb9]">
-              {!isDoubles && !isTeam && !isXT ? (
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden">
+            <div className="flex max-w-full items-center justify-center gap-1 text-[#466cb9]">
+              {showSingleStyle ? (
                 <Image
                   src="/images/wheatear_left.png"
                   alt=""
@@ -901,8 +942,8 @@ function ChampionBanner({
                   className="h-5 w-auto shrink-0 opacity-85"
                 />
               ) : null}
-              <p className="whitespace-nowrap text-[0.85rem] font-bold tracking-[0.01em]">{subtitle}</p>
-              {!isDoubles && !isTeam && !isXT ? (
+              <p className="truncate text-[0.85rem] font-bold tracking-[0.01em]">{subtitle}</p>
+              {showSingleStyle ? (
                 <Image
                   src="/images/wheatear_right.png"
                   alt=""
@@ -914,11 +955,25 @@ function ChampionBanner({
               ) : null}
             </div>
 
-            <div className="mt-0.5 flex items-center justify-center gap-2">
+            <div className="mt-0.5 flex w-full max-w-full min-w-0 items-center justify-center gap-1.5">
               {(isTeam || isXT) && countries[0] ? <Flag code={countries[0]} className="shrink-0 scale-[1.2]" /> : null}
-              <p className="truncate text-[1.45rem] font-black leading-none text-slate-950 sm:text-[1.7rem]">{isXT && countries.length > 0 ? countries.join(" / ") : isTeamHeadline}</p>
-              {!isTeam && !isXT && countries[0] ? <Flag code={countries[0]} className="mb-0.5 shrink-0 scale-[1.05]" /> : null}
+              <p
+                title={headlineText}
+                className={cn("min-w-0 font-black text-slate-950", headlineSizeClass)}
+              >
+                {headlineText}
+              </p>
+              {!isTeam && !isXT && countries[0] ? <Flag code={countries[0]} className="shrink-0 scale-[1.05]" /> : null}
             </div>
+
+            {teamRosterSummary ? (
+              <p
+                title={championNames.join(" / ")}
+                className="mt-0.5 max-w-full truncate text-[0.72rem] font-medium leading-snug text-slate-600/90 sm:text-[0.78rem]"
+              >
+                {teamRosterSummary}
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
