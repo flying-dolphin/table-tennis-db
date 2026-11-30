@@ -28,6 +28,7 @@ import re
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -36,7 +37,7 @@ from lib.anti_bot import DelayConfig, RiskControlTriggered, detect_risk, human_s
 from lib.browser_runtime import close_browser_page, open_browser_page
 from lib.browser_session import ensure_logged_in
 from lib.capture import sanitize_filename, save_json
-from lib.checkpoint import utc_now_iso
+from lib.checkpoint import CheckpointStore, utc_now_iso
 from lib.navigation_runtime import verify_cdp_session_or_prompt
 from lib.page_ops import click_next_page_if_any, guarded_goto
 from scrape_events import get_pagination_info
@@ -56,6 +57,142 @@ DEFAULT_URLS_FILE = "data/event_matches_url_list.txt"
 DEFAULT_OUTPUT_DIR = "data/event_matches/orig"
 DEFAULT_PROBLEMATIC_OUTPUT_DIR = "data/event_matches/problematic"
 DEFAULT_DB_PATH = "data/db/ittf.db"
+DEFAULT_CHECKPOINT = "data/event_matches/checkpoint_event_matches.json"
+BATCH_LIMIT_EXIT_CODE = 10
+GOOGLE_ANALYTICS_URL = re.compile(
+    r"^https?://(?:[a-z0-9-]+\.)*google-analytics\.com(?::\d+)?/",
+    re.IGNORECASE,
+)
+
+
+def parse_suspension_retry_after(
+    body_text: str,
+    *,
+    now: datetime | None = None,
+) -> float | None:
+    """Parse 'until 11 Dec 2026, 10:55 UTC' suspension timestamps into seconds."""
+    if not body_text:
+        return None
+    match = re.search(
+        r"\buntil\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}),?\s+(\d{1,2}:\d{2})\s+UTC\b",
+        body_text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    date_part = f"{match.group(1)} {match.group(2)}"
+    until_dt: datetime | None = None
+    for fmt in ("%d %b %Y %H:%M", "%d %B %Y %H:%M"):
+        try:
+            until_dt = datetime.strptime(date_part, fmt).replace(tzinfo=timezone.utc)
+            break
+        except ValueError:
+            continue
+    if until_dt is None:
+        return None
+    now_utc = now or datetime.now(timezone.utc)
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    return max(0.0, (until_dt - now_utc).total_seconds())
+
+
+def raise_if_event_risk(page: Any) -> None:
+    risk = detect_risk(page)
+    if not risk:
+        return
+    risk_lower = risk.lower()
+    is_rate_limit = "too many requests" in risk_lower
+    is_suspended = any(
+        marker in risk_lower
+        for marker in ("access suspended", "excessive use", "suspended until")
+    )
+    retry_after: float | None = None
+    status: int | None = None
+    if is_rate_limit:
+        status = 429
+        try:
+            body_text = page.inner_text("body")
+            countdown = re.search(r"\b(\d+)\s*s\s+remaining\b", body_text, re.IGNORECASE)
+            retry_after = float(countdown.group(1)) if countdown else 3600.0
+        except Exception:
+            retry_after = 3600.0
+    elif is_suspended:
+        status = 403
+        try:
+            body_text = page.inner_text("body")
+            parsed = parse_suspension_retry_after(body_text)
+            retry_after = parsed if parsed is not None else 86400.0
+        except Exception:
+            retry_after = 86400.0
+    raise RiskControlTriggered(
+        risk,
+        status=status,
+        retry_after_sec=retry_after,
+    )
+
+
+def find_active_cooldown(
+    checkpoint: CheckpointStore,
+    *,
+    now: datetime | None = None,
+) -> tuple[datetime, str, str] | None:
+    """Return the latest active (resume_not_before, key, reason) from failed checkpoints."""
+    now_utc = now or datetime.now(timezone.utc)
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+
+    latest: tuple[datetime, str, str] | None = None
+    for key, value in (checkpoint.data.get("failed") or {}).items():
+        if not isinstance(value, dict):
+            continue
+        meta = value.get("meta")
+        if not isinstance(meta, dict):
+            continue
+        until_dt: datetime | None = None
+        raw_until = meta.get("resume_not_before")
+        if raw_until:
+            try:
+                until_dt = datetime.fromisoformat(str(raw_until))
+            except ValueError:
+                until_dt = None
+        elif meta.get("retry_after_sec") is not None and value.get("at"):
+            try:
+                failed_at = datetime.fromisoformat(str(value["at"]))
+                retry_sec = max(0.0, float(meta["retry_after_sec"]))
+                if retry_sec > 0:
+                    until_dt = failed_at + timedelta(seconds=retry_sec)
+            except (TypeError, ValueError):
+                until_dt = None
+        if until_dt is None:
+            continue
+        if until_dt.tzinfo is None:
+            until_dt = until_dt.replace(tzinfo=timezone.utc)
+        if until_dt <= now_utc:
+            continue
+        if latest is None or until_dt > latest[0]:
+            latest = (until_dt, str(key), str(value.get("reason") or ""))
+    return latest
+
+
+def record_risk_cooldown(
+    checkpoint: CheckpointStore,
+    event_id: str,
+    url: str,
+    exc: RiskControlTriggered,
+) -> None:
+    meta: dict[str, Any] = {"url": url}
+    if exc.status is not None:
+        meta["http_status"] = exc.status
+    retry_after = exc.retry_after_sec
+    if retry_after is None and exc.status == 429:
+        retry_after = 3600.0
+    if retry_after is not None:
+        retry_after = max(0.0, float(retry_after))
+        meta["retry_after_sec"] = retry_after
+        meta["resume_not_before"] = (
+            datetime.now(timezone.utc) + timedelta(seconds=retry_after)
+        ).isoformat()
+    checkpoint.mark_failed(f"event-matches|event:{event_id}", str(exc), meta=meta)
 
 
 def load_event_urls(urls_file: Path | None, urls: list[str]) -> list[str]:
@@ -202,7 +339,12 @@ def parse_event_stats_data(data: dict[str, Any], event_name: str) -> list[dict[s
 
 
 def scrape_event_stats_page(page: Any, url: str, event_id: str, output_dir: Path) -> dict[str, Any]:
-    page.locator("#hp-es-mdata").wait_for(state="attached", timeout=20000)
+    try:
+        page.locator("#hp-es-mdata").wait_for(state="attached", timeout=20000)
+    except Exception:
+        raise_if_event_risk(page)
+        raise
+    raise_if_event_risk(page)
     event_name = get_event_title_from_page(page)
     if not event_name:
         raise RuntimeError(f"Cannot determine event title, event_id={event_id}, url={page.url}")
@@ -264,7 +406,7 @@ def collect_existing_event_ids(output_dir: Path) -> set[str]:
     return event_ids
 
 
-def load_filtering_only_event_ids(db_path: Path) -> set[int]:
+def load_filtering_only_event_ids(db_path: Path) -> set[str]:
     if not db_path.exists():
         logger.warning("DB not found at %s, skipping filtering_only check", db_path)
         return set()
@@ -279,7 +421,7 @@ def load_filtering_only_event_ids(db_path: Path) -> set[int]:
             WHERE c.filtering_only = 1
             """
         )
-        return {int(row[0]) for row in cursor.fetchall() if row and row[0] is not None}
+        return {str(row[0]).strip() for row in cursor.fetchall() if row and row[0] is not None}
     finally:
         conn.close()
 
@@ -575,7 +717,16 @@ def scrape_event_url(
     max_pages: int,
 ) -> dict[str, Any]:
     event_id = event_id_from_url(url)
-    guarded_goto(page, url, delay_cfg, f"open event matches {event_id}", sleep_first=False)
+    guarded_goto(
+        page,
+        url,
+        delay_cfg,
+        f"open event matches {event_id}",
+        retries=0,
+        sleep_first=True,
+        retry_risk_responses=False,
+    )
+    raise_if_event_risk(page)
 
     if "/event-stats" in urlparse(page.url).path or page.locator("#hp-es-mdata").count() > 0:
         return scrape_event_stats_page(page, url, event_id, output_dir)
@@ -759,6 +910,52 @@ def run(args: argparse.Namespace) -> int:
     filtering_only_event_ids = load_filtering_only_event_ids(db_path) if args.filter else set()
     if filtering_only_event_ids:
         logger.info("Loaded %s filtering_only event ids from %s", len(filtering_only_event_ids), db_path)
+
+    selected_urls = urls[: args.limit] if args.limit and args.limit > 0 else urls
+    pending_urls: list[tuple[str, str]] = []
+    for idx, url in enumerate(selected_urls, start=1):
+        event_id = event_id_from_url(url)
+        if (not args.force) and event_id in existing_event_ids:
+            logger.info(
+                "[%s/%s] Skip existing event_id=%s (use --force to rescrape): %s",
+                idx,
+                len(selected_urls),
+                event_id,
+                url,
+            )
+            continue
+        if args.filter and event_id in filtering_only_event_ids:
+            logger.info(
+                "[%s/%s] Skip filtering_only event_id=%s: %s",
+                idx,
+                len(selected_urls),
+                event_id,
+                url,
+            )
+            continue
+        pending_urls.append((event_id, url))
+
+    if not pending_urls and not args.init_session:
+        logger.info("No pending event URLs to scrape (all skipped). Exiting without opening browser.")
+        return 0
+
+    checkpoint_path = Path(getattr(args, "checkpoint", None) or DEFAULT_CHECKPOINT)
+    checkpoint = CheckpointStore(checkpoint_path)
+    if (not args.init_session) and (not getattr(args, "ignore_cooldown", False)):
+        cooldown = find_active_cooldown(checkpoint)
+        if cooldown is not None:
+            until_dt, cd_key, cd_reason = cooldown
+            remaining_sec = max(0, int((until_dt - datetime.now(timezone.utc)).total_seconds()))
+            logger.error(
+                "Cooldown active until %s UTC (%ds remaining) from %s (%s). "
+                "Aborting without sending requests (pass --ignore-cooldown to override).",
+                until_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                remaining_sec,
+                cd_key,
+                cd_reason,
+            )
+            return 3
+
     storage_state = Path(args.storage_state)
     delay_cfg = DelayConfig(
         min_request_sec=args.min_delay,
@@ -775,6 +972,12 @@ def run(args: argparse.Namespace) -> int:
 
     saved = 0
     failed = 0
+    batch_count = 0
+    batch_num = 1
+    consecutive_errors = 0
+    max_events_per_run = int(getattr(args, "max_events_per_run", 8) or 0)
+    batch_wait_min = float(getattr(args, "batch_wait_minutes", 10.0) or 0.0)
+    max_consecutive_errors = int(getattr(args, "max_consecutive_errors", 2) or 0)
 
     with sync_playwright() as p:
         profile = random.choice(select_browser_profiles())
@@ -802,11 +1005,15 @@ def run(args: argparse.Namespace) -> int:
             p,
             use_cdp=True,
             cdp_port=args.cdp_port,
-            cdp_only=False,
+            cdp_only=bool(getattr(args, "cdp_only", False)),
             launch_kwargs={"headless": args.headless, "slow_mo": args.slow_mo},
             context_kwargs=context_kwargs,
             log_prefix="event-matches",
         )
+        try:
+            page.route(GOOGLE_ANALYTICS_URL, lambda route: route.abort())
+        except Exception:
+            pass
 
         try:
             if via_cdp:
@@ -817,30 +1024,8 @@ def run(args: argparse.Namespace) -> int:
                     logger.info("Session initialized. Exiting due to --init-session.")
                     return 0
 
-            selected_urls = urls[: args.limit] if args.limit and args.limit > 0 else urls
-            for idx, url in enumerate(selected_urls, start=1):
-                event_id = event_id_from_url(url)
-                if (not args.force) and event_id in existing_event_ids:
-                    logger.info(
-                        "[%s/%s] Skip existing event_id=%s (use --force to rescrape): %s",
-                        idx,
-                        len(selected_urls),
-                        event_id,
-                        url,
-                    )
-                    continue
-
-                if args.filter and event_id in filtering_only_event_ids:
-                    logger.info(
-                        "[%s/%s] Skip filtering_only event_id=%s: %s",
-                        idx,
-                        len(selected_urls),
-                        event_id,
-                        url,
-                    )
-                    continue
-
-                logger.info("[%s/%s] Scraping event matches URL: %s", idx, len(selected_urls), url)
+            for idx, (event_id, url) in enumerate(pending_urls, start=1):
+                logger.info("[%s/%s] Scraping event matches URL: %s", idx, len(pending_urls), url)
                 try:
                     scrape_event_url(
                         page=page,
@@ -851,18 +1036,69 @@ def run(args: argparse.Namespace) -> int:
                     )
                     existing_event_ids.add(event_id)
                     saved += 1
+                    batch_count += 1
+                    consecutive_errors = 0
                 except RiskControlTriggered as exc:
+                    try:
+                        raise_if_event_risk(page)
+                    except RiskControlTriggered as page_risk:
+                        if page_risk.status is not None and exc.status is None:
+                            exc.status = page_risk.status
+                        if page_risk.retry_after_sec is not None:
+                            exc.retry_after_sec = max(
+                                exc.retry_after_sec or 0.0,
+                                page_risk.retry_after_sec,
+                            )
+                    record_risk_cooldown(checkpoint, event_id, url, exc)
                     logger.error("Risk control triggered: %s", exc)
                     logger.error("Stop immediately to protect account/session.")
                     return 3
                 except Exception as exc:
+                    try:
+                        raise_if_event_risk(page)
+                    except RiskControlTriggered as risk_exc:
+                        record_risk_cooldown(checkpoint, event_id, url, risk_exc)
+                        logger.error("Risk control triggered after error: %s", risk_exc)
+                        logger.error("Stop immediately to protect account/session.")
+                        return 3
                     failed += 1
+                    consecutive_errors += 1
                     logger.error("Failed URL %s: %s", url, exc)
                     if args.stop_on_error:
                         return 4
+                    if max_consecutive_errors > 0 and consecutive_errors >= max_consecutive_errors:
+                        logger.error(
+                            "Stopping after %d consecutive errors to avoid repeated hits on a potential block/layout change.",
+                            consecutive_errors,
+                        )
+                        return 4
 
-                if idx < len(selected_urls):
-                    human_sleep(args.min_event_gap, args.max_event_gap, "gap between event URLs")
+                if idx < len(pending_urls):
+                    if max_events_per_run > 0 and batch_count >= max_events_per_run:
+                        remaining = len(pending_urls) - idx
+                        if batch_wait_min <= 0:
+                            logger.info(
+                                "Reached --max-events-per-run=%d (saved=%d, remaining=%d). Pausing cleanly.",
+                                max_events_per_run,
+                                saved,
+                                remaining,
+                            )
+                            return BATCH_LIMIT_EXIT_CODE
+                        wait_sec = batch_wait_min * 60.0
+                        resume_at = (datetime.now() + timedelta(seconds=wait_sec)).strftime("%Y-%m-%d %H:%M:%S")
+                        logger.info(
+                            "第 %d 批赛事抓取完成（已抓 %d 场，剩余 %d 场），原地休眠 %.1f 分钟，预计 %s 自动续跑下一批...",
+                            batch_num,
+                            batch_count,
+                            remaining,
+                            batch_wait_min,
+                            resume_at,
+                        )
+                        time.sleep(wait_sec)
+                        batch_count = 0
+                        batch_num += 1
+                    else:
+                        human_sleep(args.min_event_gap, args.max_event_gap, "gap between event URLs")
         finally:
             close_browser_page(via_cdp, browser, page)
 
@@ -875,15 +1111,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--urls-file", default=None, help="Text file with one event match URL per line")
     parser.add_argument("--url", action="append", default=[], help="Event match URL. Can be repeated.")
     parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT, help="Checkpoint file used to persist risk cooldown state")
     parser.add_argument("--storage-state", default="data/session/ittf_storage_state.json")
     parser.add_argument("--cdp-port", type=int, default=9222, help="CDP port of an existing Chrome to reuse")
+    parser.add_argument("--cdp-only", action="store_true", help="Require connecting to an existing CDP Chrome; do not launch a new browser")
     parser.add_argument("--init-session", action="store_true", help="Open browser for manual login and save storage-state")
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--slow-mo", type=int, default=100)
-    parser.add_argument("--min-delay", type=float, default=3.0)
-    parser.add_argument("--max-delay", type=float, default=6.0)
-    parser.add_argument("--min-event-gap", type=float, default=5.0)
-    parser.add_argument("--max-event-gap", type=float, default=10.0)
+    parser.add_argument("--min-delay", type=float, default=5.0)
+    parser.add_argument("--max-delay", type=float, default=10.0)
+    parser.add_argument("--min-event-gap", type=float, default=25.0)
+    parser.add_argument("--max-event-gap", type=float, default=45.0)
+    parser.add_argument("--max-events-per-run", type=int, default=8, help="Events per batch before resting/pausing (0=unlimited, default: 8)")
+    parser.add_argument("--batch-wait-minutes", type=float, default=10.0, help="Minutes to sleep in place between batches (0=exit with code 10, default: 10.0)")
+    parser.add_argument("--max-consecutive-errors", type=int, default=2, help="Abort after N consecutive event scrape failures (0=unlimited, default: 2)")
+    parser.add_argument("--ignore-cooldown", action="store_true", help="Bypass checkpoint resume_not_before cooldown check")
     parser.add_argument("--max-pages", type=int, default=500)
     parser.add_argument("--limit", type=int, default=0, help="Only scrape the first N URLs after loading")
     parser.add_argument("--stop-on-error", action="store_true")
