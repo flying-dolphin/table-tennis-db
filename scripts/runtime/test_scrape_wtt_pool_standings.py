@@ -41,6 +41,8 @@ class ScrapeWttPoolStandingsTests(unittest.TestCase):
         normalized = standings.normalize_team_row(xt_row)
         self.assertEqual(normalized["games_won"], 8)
         self.assertEqual(normalized["games_lost"], 2)
+        self.assertEqual(normalized["won"], 1)
+        self.assertEqual(normalized["lost"], 0)
 
         mt_row = {
             "Group": "GP01",
@@ -58,6 +60,87 @@ class ScrapeWttPoolStandingsTests(unittest.TestCase):
         normalized_mt = standings.normalize_team_row(mt_row)
         self.assertEqual(normalized_mt["games_won"], 0)
         self.assertEqual(normalized_mt["games_lost"], 0)
+        self.assertEqual(normalized_mt["won"], 3)
+        self.assertEqual(normalized_mt["lost"], 0)
+
+    def test_normalize_team_row_derives_won_lost_from_opponents_and_points(self):
+        # Primary: derive from Competitor.Opponent when Won/Lost are null (mixed team XTEAM feed)
+        row_with_opponents = {
+            "Group": "GP02",
+            "Rank": "3",
+            "Played": 3,
+            "Won": None,
+            "Lost": None,
+            "Result": 5,
+            "ResultType": "POINTS",
+            "WonGames": 20,
+            "LostGames": 12,
+            "Competitor": {
+                "Organization": "GER",
+                "Composition": {"Athlete": []},
+                "Opponent": [
+                    {"Organization": "JPN", "Result": "4-8 (1:0,1:1,1:2)"},
+                    {"Organization": "RUS", "Result": "8-4 (1:0,2:0,3:0)"},
+                    {"Organization": "SVK", "Result": "8-0 (1:0,2:0,3:0)"},
+                    {"Organization": "TPE", "Result": "0-0 (0:0,0:0,0:0)"},
+                ],
+            },
+        }
+        normalized = standings.normalize_team_row(row_with_opponents)
+        self.assertEqual(normalized["won"], 2)
+        self.assertEqual(normalized["lost"], 1)
+
+        # Opponent scores win over points formula even if a forfeit gave 0 points (e.g. Result=2 for 1W 1L)
+        row_with_forfeit_opponent = {
+            "Group": "GP01",
+            "Rank": "5",
+            "Played": 2,
+            "Won": None,
+            "Lost": None,
+            "Result": 2,
+            "ResultType": "POINTS",
+            "Competitor": {
+                "Organization": "BRA",
+                "Composition": {"Athlete": []},
+                "Opponent": [
+                    {"Organization": "IND", "Result": "8-5 (1:0,2:0,3:0)"},
+                    {"Organization": "CHN", "Result": "0-8 (0:1,0:2,0:3)"},
+                ],
+            },
+        }
+        normalized_forfeit = standings.normalize_team_row(row_with_forfeit_opponent)
+        self.assertEqual(normalized_forfeit["won"], 1)
+        self.assertEqual(normalized_forfeit["lost"], 1)
+
+        # Zero matches played -> 0 wins, 0 losses
+        row_zero = {
+            "Group": "GP01",
+            "Rank": "9",
+            "Played": 0,
+            "Won": None,
+            "Lost": None,
+            "Result": 0,
+            "ResultType": "POINTS",
+            "Competitor": {"Organization": "GBR", "Composition": {"Athlete": []}},
+        }
+        normalized_zero = standings.normalize_team_row(row_zero)
+        self.assertEqual(normalized_zero["won"], 0)
+        self.assertEqual(normalized_zero["lost"], 0)
+
+        # Fallback: derive from Played/Result when Opponent list is absent
+        row_points_only = {
+            "Group": "GP01",
+            "Rank": "4",
+            "Played": 8,
+            "Won": None,
+            "Lost": None,
+            "Result": 13,
+            "ResultType": "POINTS",
+            "Competitor": {"Organization": "HKG", "Composition": {"Athlete": []}},
+        }
+        normalized_pts = standings.normalize_team_row(row_points_only)
+        self.assertEqual(normalized_pts["won"], 5)
+        self.assertEqual(normalized_pts["lost"], 3)
 
     def test_aggregate_by_team_merges_xteam_wrappers_with_latest_timestamp(self):
         stale_all = {

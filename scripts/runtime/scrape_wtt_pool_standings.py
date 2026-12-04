@@ -16,6 +16,7 @@ import argparse
 import gzip
 import json
 import logging
+import re
 import sys
 import time
 import urllib.error
@@ -109,10 +110,98 @@ def athlete_name(athlete: dict[str, Any]) -> str:
     return f"{given} {family}".strip()
 
 
+OPPONENT_SCORE_RE = re.compile(r"^\s*(\d+)\s*-\s*(\d+)\b")
+
+
+def _coerce_non_negative_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            return int(text)
+    return None
+
+
+def derive_won_lost(row: dict[str, Any]) -> tuple[int | None, int | None]:
+    won = row.get("Won")
+    lost = row.get("Lost")
+    if won is not None and lost is not None:
+        return won, lost
+
+    played = _coerce_non_negative_int(row.get("Played"))
+    competitor = row.get("Competitor") or {}
+    opponents = competitor.get("Opponent")
+    if isinstance(opponents, list) and opponents:
+        opp_won = 0
+        opp_lost = 0
+        unparsed = False
+        for opp in opponents:
+            if not isinstance(opp, dict):
+                continue
+            raw_result = opp.get("Result")
+            if raw_result is None or not str(raw_result).strip():
+                continue
+            match = OPPONENT_SCORE_RE.match(str(raw_result))
+            if not match:
+                unparsed = True
+                break
+            score_for, score_against = int(match.group(1)), int(match.group(2))
+            if score_for == 0 and score_against == 0:
+                continue
+            if score_for > score_against:
+                opp_won += 1
+            elif score_for < score_against:
+                opp_lost += 1
+            else:
+                unparsed = True
+                break
+        if not unparsed and (played is None or opp_won + opp_lost == played):
+            if won is None:
+                won = opp_won
+            if lost is None:
+                lost = opp_lost
+
+    if won is None or lost is None:
+        if played is not None:
+            if won is not None and lost is None:
+                won_int = _coerce_non_negative_int(won)
+                if won_int is not None and won_int <= played:
+                    lost = played - won_int
+            elif lost is not None and won is None:
+                lost_int = _coerce_non_negative_int(lost)
+                if lost_int is not None and lost_int <= played:
+                    won = played - lost_int
+
+    if won is None or lost is None:
+        result = _coerce_non_negative_int(row.get("Result"))
+        result_type = str(row.get("ResultType") or "").strip().upper()
+        if played == 0 and (result is None or result == 0):
+            if won is None:
+                won = 0
+            if lost is None:
+                lost = 0
+        elif (
+            played is not None
+            and result is not None
+            and result_type in ("", "POINTS")
+            and played <= result <= 2 * played
+        ):
+            if won is None:
+                won = result - played
+            if lost is None:
+                lost = 2 * played - result
+
+    return won, lost
+
+
 def normalize_team_row(row: dict[str, Any]) -> dict[str, Any]:
     competitor = row.get("Competitor") or {}
     composition = competitor.get("Composition") or {}
     athletes = composition.get("Athlete") or []
+    won, lost = derive_won_lost(row)
     games_won = row.get("GamesWon")
     if games_won is None:
         games_won = row.get("WonGames")
@@ -127,8 +216,8 @@ def normalize_team_row(row: dict[str, Any]) -> dict[str, Any]:
         "team_name": repair_cp936_mojibake(((competitor.get("Description") or {}).get("TeamName"))),
         "qualification_mark": row.get("QualificationMark"),
         "played": row.get("Played"),
-        "won": row.get("Won"),
-        "lost": row.get("Lost"),
+        "won": won,
+        "lost": lost,
         "result": row.get("Result"),
         "rank": row.get("Rank"),
         "rank_equal": row.get("RankEqual"),

@@ -4434,6 +4434,62 @@ function buildCurrentTeamKnockoutView(eventId: number, subEventCode: string): Ev
   };
 }
 
+function resolveImportedStandingWinsLosses(
+  row: ImportedGroupStandingRow,
+  groupTies: TeamTie[],
+): { wins: number; losses: number } {
+  let won = row.won;
+  let lost = row.lost;
+  if (won != null && lost != null) {
+    return { wins: won, losses: lost };
+  }
+
+  const played = row.played != null && row.played >= 0 ? row.played : null;
+  if (played === 0) {
+    return { wins: won ?? 0, losses: lost ?? 0 };
+  }
+
+  let tieWins = 0;
+  let tieLosses = 0;
+  for (const tie of groupTies) {
+    if (!tie.winnerCode) continue;
+    if (tie.teamA.code !== row.organizationCode && tie.teamB.code !== row.organizationCode) continue;
+    if (tie.winnerCode === row.organizationCode) {
+      tieWins += 1;
+    } else {
+      tieLosses += 1;
+    }
+  }
+  if ((played == null && tieWins + tieLosses > 0) || (played != null && tieWins + tieLosses === played)) {
+    won = won ?? tieWins;
+    lost = lost ?? tieLosses;
+  }
+
+  if (played != null) {
+    if (won != null && lost == null && won >= 0 && won <= played) {
+      lost = played - won;
+    } else if (lost != null && won == null && lost >= 0 && lost <= played) {
+      won = played - lost;
+    }
+  }
+
+  if (
+    (won == null || lost == null) &&
+    played != null &&
+    row.result != null &&
+    row.result >= played &&
+    row.result <= played * 2
+  ) {
+    won = won ?? row.result - played;
+    lost = lost ?? played * 2 - row.result;
+  }
+
+  return {
+    wins: won ?? 0,
+    losses: lost ?? 0,
+  };
+}
+
 function buildLiveGroupStageView(
   eventId: number,
   subEventCode: string,
@@ -4508,26 +4564,30 @@ function buildLiveGroupStageView(
       groups: Array.from(groupRows.entries())
         .sort((left, right) => left[0].localeCompare(right[0]))
         .map(([groupCode, rows]) => {
+          const groupTies = tiesByGroup.get(groupCode) ?? [];
           const standings = rows
             .slice()
             .sort((left, right) => (left.rank ?? 999) - (right.rank ?? 999) || left.organizationCode.localeCompare(right.organizationCode))
-            .map((row) => ({
-              ...buildStageStanding(row.organizationCode, row.rank ?? 0),
-              rank: row.rank ?? 0,
-              matches: row.played ?? 0,
-              wins: row.won ?? 0,
-              losses: row.lost ?? 0,
-              tiePoints: row.result ?? 0,
-              scoreFor: row.scoreFor ?? 0,
-              scoreAgainst: row.scoreAgainst ?? 0,
-              qualificationMark: (row.rank ?? 0) === 0 ? null : row.qualificationMark ?? (row as any).qualification_mark ?? null,
-            }));
+            .map((row) => {
+              const { wins, losses } = resolveImportedStandingWinsLosses(row, groupTies);
+              return {
+                ...buildStageStanding(row.organizationCode, row.rank ?? 0),
+                rank: row.rank ?? 0,
+                matches: row.played ?? 0,
+                wins,
+                losses,
+                tiePoints: row.result ?? 0,
+                scoreFor: row.scoreFor ?? 0,
+                scoreAgainst: row.scoreAgainst ?? 0,
+                qualificationMark: (row.rank ?? 0) === 0 ? null : row.qualificationMark ?? (row as any).qualification_mark ?? null,
+              };
+            });
 
           return {
             code: groupCode,
             nameZh: `第 ${groupCode.replace(/^GP/, '')} 组`,
             teams: standings.map((standing) => standing.teamCode),
-            ties: tiesByGroup.get(groupCode) ?? [],
+            ties: groupTies,
             standings,
           };
         }),
