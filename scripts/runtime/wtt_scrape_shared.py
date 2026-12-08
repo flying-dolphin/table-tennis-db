@@ -18,7 +18,7 @@ DEFAULT_SUB_EVENTS = ["MTEAM", "WTEAM"]
 OFFICIAL_RESULTS_PAGE_SIZE = 5000
 OFFICIAL_RESULTS_FALLBACK_PAGE_SIZES = (1000,)
 
-API_BASE = "https://liveeventsapi.worldtabletennis.com/api/cms"
+API_BASE = "https://wtt-website-api-vm-frontdoor-hhaec5epbhdyfugz.a01.azurefd.net/liveeventsapi/api/cms"
 LIVE_MATCH_STATIC_BASE = "https://wtt-web-frontdoor-withoutcache-cqakg0andqf5hchn.a01.azurefd.net"
 
 REQ_HEADERS = {

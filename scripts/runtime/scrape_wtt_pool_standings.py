@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LIVE_EVENT_DATA_DIR = PROJECT_ROOT / "data" / "live_event_data"
-API_BASE = "https://liveeventsapi.worldtabletennis.com/api/cms"
+API_BASE = "https://wtt-website-api-vm-frontdoor-hhaec5epbhdyfugz.a01.azurefd.net/liveeventsapi/api/cms"
 WTT_CACHEDDATA_BASE = "https://wtt-web-frontdoor-withoutcache-cqakg0andqf5hchn.a01.azurefd.net/websitecacheddata"
 SUPPORTED_TEAM_CODES = ("MTEAM", "WTEAM", "XTEAM")
 

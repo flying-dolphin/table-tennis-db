@@ -5,7 +5,7 @@
 数据来源：WTT eventInfo 页面 (https://www.worldtabletennis.com/eventInfo?eventId={id})
 "Event Info" 标签页透出的 "Provisional Schedule" 区块，其数据来自后端接口：
 
-    https://liveeventsapi.worldtabletennis.com/api/cms/event_provisional_schedule/list/{eventId}
+    https://wtt-website-api-vm-frontdoor-hhaec5epbhdyfugz.a01.azurefd.net/liveeventsapi/api/cms/event_provisional_schedule/list/{eventId}
 
 返回里的 ``provisional_data`` 是一段 JSON 字符串，逐行对应页面表格的一行
 (SESSION | VENUE | TABLES | START TIME | EVENT)。
@@ -38,7 +38,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lib.translator import Translator  # noqa: E402
 
 PROVISIONAL_SCHEDULE_URL = (
-    "https://liveeventsapi.worldtabletennis.com/api/cms/event_provisional_schedule/list/{event_id}"
+    "https://wtt-website-api-vm-frontdoor-hhaec5epbhdyfugz.a01.azurefd.net"
+    "/liveeventsapi/api/cms/event_provisional_schedule/list/{event_id}"
 )
 
 REQ_HEADERS = {
