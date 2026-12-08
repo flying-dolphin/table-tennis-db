@@ -148,6 +148,7 @@ type EventRoundRobinView = {
 
 type EventTeamKnockoutView = {
   mode: "team_knockout_with_bronze";
+  hasBronzeMatch?: boolean;
   rounds: Array<{
     code: string;
     label: string;
@@ -219,12 +220,14 @@ type EventDetail = {
     roundRobinView: EventRoundRobinView | null;
     teamKnockoutView: EventTeamKnockoutView | null;
     presentationMode: "knockout" | "staged_round_robin" | "team_knockout_with_bronze";
+    hasBronzeMatch?: boolean;
   }>;
   champion: EventChampion | null;
   bracket: Array<{ code: string; drawCode?: string | null; label: string; order: number; matches: BracketMatch[] }>;
   roundRobinView: EventRoundRobinView | null;
   teamKnockoutView: EventTeamKnockoutView | null;
   presentationMode: "knockout" | "staged_round_robin" | "team_knockout_with_bronze";
+  hasBronzeMatch?: boolean;
 };
 
 type EventScheduleMatch = {
@@ -2009,6 +2012,7 @@ function DrawView({
   selectedSubEvent,
   champion,
   isXT,
+  hasBronzeMatch,
   teamKnockoutView,
   eventReturnHref,
   eventId,
@@ -2017,6 +2021,7 @@ function DrawView({
   selectedSubEvent: string;
   champion: EventChampion | null;
   isXT?: boolean;
+  hasBronzeMatch?: boolean;
   teamKnockoutView?: EventTeamKnockoutView | null;
   eventReturnHref: string;
   eventId: string;
@@ -2045,8 +2050,8 @@ function DrawView({
   );
 
   const bracketPodium = React.useMemo(
-    () => deriveBracketPodium(activeDrawRounds, isXT ?? false),
-    [activeDrawRounds, isXT],
+    () => deriveBracketPodium(activeDrawRounds, isXT ?? false, hasBronzeMatch ?? false),
+    [activeDrawRounds, isXT, hasBronzeMatch],
   );
 
   // Order rounds left-to-right and reorder matches so prev[2n], prev[2n+1] feed next[n].
@@ -2054,8 +2059,8 @@ function DrawView({
   // draw reads in match chronology even though bronze is a side branch.
   const orderedRounds = React.useMemo(() => {
     const leftToRight = [...activeDrawRounds].sort((left, right) => left.order - right.order);
-    const bronzeRound = leftToRight.find((round) => round.code === "Bronze");
-    const roundsWithoutBronze = leftToRight.filter((round) => round.code !== "Bronze");
+    const bronzeRound = leftToRight.find((round) => round.code === "Bronze" || round.code === "BR");
+    const roundsWithoutBronze = leftToRight.filter((round) => round.code !== "Bronze" && round.code !== "BR");
 
     if (!bronzeRound) {
       return orderBracketByFeeders(roundsWithoutBronze);
@@ -2328,50 +2333,51 @@ function TeamTieNodeCard({
 }) {
   const winnerA = tie.winnerCode === tie.teamA.code;
   const winnerB = tie.winnerCode === tie.teamB.code;
+  const hasScoreOrWinner = Boolean(tie.winnerCode) || tie.scoreA > 0 || tie.scoreB > 0;
   const tieHref =
     tie.scheduleMatchId != null
       ? withFromQuery(`/matches/tie:${tie.scheduleMatchId}`, eventReturnHref)
       : null;
+  const rowsContent = (
+    <>
+      {[
+        { team: tie.teamA, score: tie.scoreA, isWinner: winnerA },
+        { team: tie.teamB, score: tie.scoreB, isWinner: winnerB },
+      ].map((item, idx) => (
+        <div key={`${item.team.code}-${idx}`} className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {isStandardTeamCode(item.team.code) ? <Flag code={item.team.code} className="shrink-0 scale-[1.0]" /> : null}
+            <span
+              className={cn(
+                "truncate text-[0.88rem] font-black leading-none",
+                item.isWinner ? "text-slate-950" : hasScoreOrWinner ? "text-slate-500" : "text-slate-800",
+              )}
+            >
+              {item.team.code}
+            </span>
+          </div>
+          <span
+            className={cn(
+              "font-numeric shrink-0 text-[1.12rem] font-black leading-none tabular-nums",
+              item.isWinner ? "text-[#2d6cf6]" : "text-slate-300",
+            )}
+          >
+            {hasScoreOrWinner ? item.score : "-"}
+          </span>
+        </div>
+      ))}
+    </>
+  );
   return (
     <div className="rounded-[1rem] border border-[#dce7f5] bg-white px-3 py-3 shadow-sm">
       {title ? <p className="mb-2 text-[0.72rem] font-bold uppercase tracking-[0.08em] text-[#7d95c7]">{title}</p> : null}
       {tieHref ? (
         <Link href={route(tieHref)} className="block space-y-2">
-          {[
-            { team: tie.teamA, score: tie.scoreA, isWinner: winnerA },
-            { team: tie.teamB, score: tie.scoreB, isWinner: winnerB },
-          ].map((item) => (
-            <div key={item.team.code} className="flex items-center gap-2">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <Flag code={item.team.code} className="shrink-0 scale-[1.0]" />
-                <span className={cn("truncate text-[0.88rem] font-black leading-none", item.isWinner ? "text-slate-950" : "text-slate-500")}>
-                  {item.team.code}
-                </span>
-              </div>
-              <span className={cn("font-numeric shrink-0 text-[1.12rem] font-black leading-none tabular-nums", item.isWinner ? "text-[#2d6cf6]" : "text-slate-300")}>
-                {item.score}
-              </span>
-            </div>
-          ))}
+          {rowsContent}
         </Link>
       ) : (
         <div className="space-y-2">
-          {[
-            { team: tie.teamA, score: tie.scoreA, isWinner: winnerA },
-            { team: tie.teamB, score: tie.scoreB, isWinner: winnerB },
-          ].map((item) => (
-            <div key={item.team.code} className="flex items-center gap-2">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <Flag code={item.team.code} className="shrink-0 scale-[1.0]" />
-                <span className={cn("truncate text-[0.88rem] font-black leading-none", item.isWinner ? "text-slate-950" : "text-slate-500")}>
-                  {item.team.code}
-                </span>
-              </div>
-              <span className={cn("font-numeric shrink-0 text-[1.12rem] font-black leading-none tabular-nums", item.isWinner ? "text-[#2d6cf6]" : "text-slate-300")}>
-                {item.score}
-              </span>
-            </div>
-          ))}
+          {rowsContent}
         </div>
       )}
     </div>
@@ -2408,55 +2414,53 @@ function DrawTeamTieCard({
   }
   const winnerA = tie.winnerCode === tie.teamA.code;
   const winnerB = tie.winnerCode === tie.teamB.code;
+  const hasScoreOrWinner = Boolean(tie.winnerCode) || tie.scoreA > 0 || tie.scoreB > 0;
   const tieHref =
     tie.scheduleMatchId != null
       ? withFromQuery(`/matches/tie:${tie.scheduleMatchId}`, eventReturnHref)
       : null;
+  const rowsContent = (
+    <>
+      {[
+        { team: tie.teamA, score: tie.scoreA, isWinner: winnerA },
+        { team: tie.teamB, score: tie.scoreB, isWinner: winnerB },
+      ].map((item, idx) => (
+        <div key={`${item.team.code}-${idx}`} className="flex items-center gap-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {isStandardTeamCode(item.team.code) ? <Flag code={item.team.code} className="shrink-0 scale-[0.85] origin-left" /> : null}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-[0.7rem] font-bold leading-tight",
+                item.isWinner ? "text-slate-900" : hasScoreOrWinner ? "text-slate-400" : "text-slate-700",
+              )}
+            >
+              {item.team.code}
+            </span>
+          </div>
+          <span
+            className={cn(
+              "font-numeric shrink-0 text-[1rem] font-black leading-none tabular-nums",
+              item.isWinner ? "text-[#2d6cf6]" : "text-slate-300",
+            )}
+          >
+            {hasScoreOrWinner ? item.score : "-"}
+          </span>
+          <span className="flex w-3 shrink-0 items-center justify-center">
+            {item.isWinner ? <CheckCircle2 size={10} className="text-[#2d6cf6]" strokeWidth={2.5} /> : null}
+          </span>
+        </div>
+      ))}
+    </>
+  );
   return (
     <div className="rounded-[0.6rem] border border-[#dce7f5] bg-white px-1.5 py-1 shadow-sm">
       {tieHref ? (
         <Link href={route(tieHref)} className="block space-y-1">
-          {[
-            { team: tie.teamA, score: tie.scoreA, isWinner: winnerA },
-            { team: tie.teamB, score: tie.scoreB, isWinner: winnerB },
-          ].map((item) => (
-            <div key={item.team.code} className="flex items-center gap-1">
-              <div className="flex min-w-0 flex-1 items-center gap-1">
-                {isStandardTeamCode(item.team.code) ? <Flag code={item.team.code} className="shrink-0 scale-[0.85] origin-left" /> : null}
-                <span className={cn("min-w-0 flex-1 truncate text-[0.7rem] font-bold leading-tight", item.isWinner ? "text-slate-900" : "text-slate-400")}>
-                  {item.team.code}
-                </span>
-              </div>
-              <span className={cn("font-numeric shrink-0 text-[1rem] font-black leading-none tabular-nums", item.isWinner ? "text-[#2d6cf6]" : "text-slate-300")}>
-                {item.score}
-              </span>
-              <span className="flex w-3 shrink-0 items-center justify-center">
-                {item.isWinner ? <CheckCircle2 size={10} className="text-[#2d6cf6]" strokeWidth={2.5} /> : null}
-              </span>
-            </div>
-          ))}
+          {rowsContent}
         </Link>
       ) : (
         <div className="space-y-1">
-          {[
-            { team: tie.teamA, score: tie.scoreA, isWinner: winnerA },
-            { team: tie.teamB, score: tie.scoreB, isWinner: winnerB },
-          ].map((item) => (
-            <div key={item.team.code} className="flex items-center gap-1">
-              <div className="flex min-w-0 flex-1 items-center gap-1">
-                {isStandardTeamCode(item.team.code) ? <Flag code={item.team.code} className="shrink-0 scale-[0.85] origin-left" /> : null}
-                <span className={cn("min-w-0 flex-1 truncate text-[0.7rem] font-bold leading-tight", item.isWinner ? "text-slate-900" : "text-slate-400")}>
-                  {item.team.code}
-                </span>
-              </div>
-              <span className={cn("font-numeric shrink-0 text-[1rem] font-black leading-none tabular-nums", item.isWinner ? "text-[#2d6cf6]" : "text-slate-300")}>
-                {item.score}
-              </span>
-              <span className="flex w-3 shrink-0 items-center justify-center">
-                {item.isWinner ? <CheckCircle2 size={10} className="text-[#2d6cf6]" strokeWidth={2.5} /> : null}
-              </span>
-            </div>
-          ))}
+          {rowsContent}
         </div>
       )}
     </div>
@@ -2484,6 +2488,10 @@ const TEAM_ROUND_ALIASES: Record<string, string> = {
   FNL: "Final",
   "FNL-": "Final",
   Final: "Final",
+  BR: "Bronze",
+  "34": "Bronze",
+  "34--": "Bronze",
+  Bronze: "Bronze",
   SF: "SemiFinal",
   SFNL: "SemiFinal",
   SemiFinal: "SemiFinal",
@@ -2496,6 +2504,25 @@ const TEAM_ROUND_ALIASES: Record<string, string> = {
   R64: "R64",
   R128: "R128",
 };
+
+function parseTeamPlacementCode(code: string): { low: number; high: number } | null {
+  const rawCode = normalizeTeamRoundCode(code);
+  const match = rawCode.match(/^P(\d{1,2})_(\d{1,2})$/i);
+  if (!match) return null;
+  return { low: Number(match[1]), high: Number(match[2]) };
+}
+
+function teamPlacementRoundShortLabel(code: string, fallback: string) {
+  const parsed = parseTeamPlacementCode(code);
+  if (parsed) return `第${parsed.low}-${parsed.high}名`;
+  return fallback;
+}
+
+function teamPlacementGroupHeading(groupKey: string, fallback: string) {
+  const match = groupKey.match(/^position-(\d+)-(\d+)$/i);
+  if (match) return `第${match[1]}-${match[2]}名排位赛`;
+  return fallback;
+}
 
 function normalizeTeamRoundCode(code: string) {
   const rawCode = code.includes(":") ? code.slice(code.lastIndexOf(":") + 1) : code;
@@ -2727,6 +2754,87 @@ function TeamKnockoutBracketGroup({
   );
 }
 
+function TeamPlacementBracketGroup({
+  label,
+  rounds,
+  eventReturnHref,
+}: {
+  label: string;
+  rounds: TeamKnockoutRound[];
+  eventReturnHref: string;
+}) {
+  const sortedRounds = React.useMemo(
+    () => rounds.slice().sort((left, right) => left.order - right.order),
+    [rounds],
+  );
+  const openingRounds = sortedRounds.filter((round) => {
+    const parsed = parseTeamPlacementCode(round.code);
+    return !parsed || parsed.high - parsed.low > 1;
+  });
+  const deciderRounds = sortedRounds.filter((round) => {
+    const parsed = parseTeamPlacementCode(round.code);
+    return parsed != null && parsed.high - parsed.low === 1;
+  });
+
+  if (openingRounds.length === 0 && deciderRounds.length === 0) return null;
+
+  const hasTwoColumns = openingRounds.length > 0 && deciderRounds.length > 0;
+
+  return (
+    <section className="mb-7">
+      <h2 className="mb-3 text-[1.15rem] font-black text-slate-950">{label}</h2>
+      <div className="rounded-[1.25rem] bg-white/80 p-3.5 shadow-[0_8px_22px_rgba(165,178,196,0.12)] ring-1 ring-[#e8edf8]">
+        <div className={cn("grid gap-3.5", hasTwoColumns ? "grid-cols-2" : "grid-cols-1")}>
+          {openingRounds.length > 0 ? (
+            <div className="space-y-3">
+              {openingRounds.map((round) => (
+                <div key={round.code}>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-[0.76rem] font-black text-slate-800">
+                      {teamPlacementRoundShortLabel(round.code, round.label)}
+                    </p>
+                    <span className="text-[0.65rem] font-medium text-slate-400">
+                      {round.ties.length} 场
+                    </span>
+                  </div>
+                  <div className={cn("grid gap-2", hasTwoColumns ? "grid-cols-1" : "grid-cols-2")}>
+                    {sortTeamTiesByBracketPosition(round.ties).map((tie) => (
+                      <DrawTeamTieCard key={tie.tieId} tie={tie} eventReturnHref={eventReturnHref} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {deciderRounds.length > 0 ? (
+            <div className="space-y-2.5">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-[0.76rem] font-black text-slate-800">名次决战</p>
+                <span className="text-[0.65rem] font-medium text-slate-400">
+                  {deciderRounds.reduce((sum, round) => sum + round.ties.length, 0)} 场
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {deciderRounds.map((round) => (
+                  <div key={round.code} className="space-y-1">
+                    <p className="text-[0.68rem] font-bold text-[#2d6cf6]">
+                      {teamPlacementRoundShortLabel(round.code, round.label)}
+                    </p>
+                    {sortTeamTiesByBracketPosition(round.ties).map((tie) => (
+                      <DrawTeamTieCard key={tie.tieId} tie={tie} eventReturnHref={eventReturnHref} />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function TeamKnockoutDrawView({
   view,
   eventId,
@@ -2738,37 +2846,61 @@ function TeamKnockoutDrawView({
   subEventCode: string;
   eventReturnHref: string;
 }) {
-  const bracketGroups = React.useMemo(() => {
-    const groups = new Map<string, { key: string; label: string; order: number; rounds: TeamKnockoutRound[] }>();
+  const { mainGroups, placementGroups } = React.useMemo(() => {
+    const groups = new Map<
+      string,
+      { key: string; label: string; order: number; isPlacement: boolean; rounds: TeamKnockoutRound[] }
+    >();
     for (const round of view.rounds) {
       if (isTeamBronzeRound(round.code) || round.ties.length === 0) continue;
       const key = teamRoundGroupKey(round.code);
+      const isPlacement = parseTeamPlacementCode(round.code) != null;
       const current = groups.get(key) ?? {
         key,
-        label: teamRoundGroupLabel(round),
+        label: isPlacement ? teamPlacementGroupHeading(key, teamRoundGroupLabel(round)) : teamRoundGroupLabel(round),
         order: round.order,
+        isPlacement,
         rounds: [],
       };
       current.order = Math.max(current.order, round.order);
+      current.isPlacement = current.isPlacement || isPlacement;
       current.rounds.push({
         ...round,
         code: normalizeTeamRoundCode(round.code),
-        label: teamRoundBaseMeta(round.code)?.label ?? round.label,
+        label: isPlacement
+          ? teamPlacementRoundShortLabel(round.code, round.label)
+          : teamRoundBaseMeta(round.code)?.label ?? round.label,
       });
       groups.set(key, current);
     }
 
-    return Array.from(groups.values())
+    const sorted = Array.from(groups.values()).sort((left, right) => right.order - left.order);
+    const mains = sorted
+      .filter((group) => group.key === "main" || group.key.startsWith("main-"))
       .map((group) => ({
         ...group,
-        bracketRounds: buildTeamBracketRounds(orderTeamRoundsByFeeders(group.rounds.slice().sort((a, b) => a.order - b.order))),
+        bracketRounds: buildTeamBracketRounds(
+          orderTeamRoundsByFeeders(group.rounds.slice().sort((a, b) => a.order - b.order)),
+        ),
       }))
-      .filter((group) => group.bracketRounds.length > 0)
-      .sort((left, right) => right.order - left.order);
+      .filter((group) => group.bracketRounds.length > 0);
+    const placements = sorted
+      .filter((group) => !(group.key === "main" || group.key.startsWith("main-")))
+      .map((group) => ({
+        ...group,
+        bracketRounds: group.isPlacement
+          ? []
+          : buildTeamBracketRounds(
+              orderTeamRoundsByFeeders(group.rounds.slice().sort((a, b) => a.order - b.order)),
+            ),
+      }))
+      .filter((group) => (group.isPlacement ? group.rounds.length > 0 : group.bracketRounds.length > 0));
+
+    return { mainGroups: mains, placementGroups: placements };
   }, [view.rounds]);
   const bronzeTie = view.bronzeTie ?? view.rounds.find((round) => isTeamBronzeRound(round.code))?.ties[0] ?? null;
 
-  if (bracketGroups.length === 0 && !bronzeTie) {
+  if (mainGroups.length === 0 && placementGroups.length === 0 && !bronzeTie) {
     return (
       <div className="pt-5">
         <div className="rounded-[1.7rem] bg-white/82 p-8 text-center text-slate-500 shadow-[0_12px_30px_rgba(165,178,196,0.16)] ring-1 ring-white/80">
@@ -2787,7 +2919,7 @@ function TeamKnockoutDrawView({
         </section>
       ) : null}
 
-      {bracketGroups.map((group) => (
+      {mainGroups.map((group) => (
         <TeamKnockoutBracketGroup
           key={group.key}
           label={group.label}
@@ -2799,10 +2931,30 @@ function TeamKnockoutDrawView({
       ))}
 
       {bronzeTie && (
-        <section className="mt-6">
+        <section className="mb-7">
           <h2 className="mb-3 text-[1.2rem] font-black text-slate-950">铜牌赛</h2>
           <TeamTieNodeCard tie={bronzeTie} eventReturnHref={eventReturnHref} />
         </section>
+      )}
+
+      {placementGroups.map((group) =>
+        group.isPlacement ? (
+          <TeamPlacementBracketGroup
+            key={group.key}
+            label={group.label}
+            rounds={group.rounds}
+            eventReturnHref={eventReturnHref}
+          />
+        ) : (
+          <TeamKnockoutBracketGroup
+            key={group.key}
+            label={group.label}
+            bracketRounds={group.bracketRounds}
+            eventId={eventId}
+            subEventCode={subEventCode}
+            eventReturnHref={eventReturnHref}
+          />
+        ),
       )}
 
       {view.finalStandings.length > 0 && (
@@ -2848,8 +3000,9 @@ function sideToPodiumEntry(
 function deriveBracketPodium(
   rounds: EventDetail["bracket"],
   isXT: boolean,
+  hasBronzeMatch = false,
 ): PodiumDisplay | null {
-  const finalRound = rounds.find((round) => round.code === "Final");
+  const finalRound = rounds.find((round) => round.code === "Final" || round.code === "F");
   const finalMatch = finalRound?.matches[0];
   if (!finalMatch) return null;
 
@@ -2861,13 +3014,13 @@ function deriveBracketPodium(
   let thirdPlace: PodiumEntry | null = null;
   let thirdPlaceSecond: PodiumEntry | null = null;
 
-  const bronzeRound = rounds.find((round) => round.code === "Bronze");
+  const bronzeRound = rounds.find((round) => round.code === "Bronze" || round.code === "BR");
   const bronzeMatch = bronzeRound?.matches[0];
   if (bronzeMatch && bronzeMatch.sides.some((side) => side.isWinner)) {
     const bronzeWinner = bronzeMatch.sides.find((side) => side.isWinner);
     thirdPlace = sideToPodiumEntry(bronzeWinner, isXT);
-  } else {
-    const semiRound = rounds.find((round) => round.code === "SemiFinal");
+  } else if (!bronzeMatch && !hasBronzeMatch) {
+    const semiRound = rounds.find((round) => round.code === "SemiFinal" || round.code === "SF");
     const losers = (semiRound?.matches ?? [])
       .map((match) => match.sides.find((side) => !side.isWinner))
       .filter((side): side is BracketMatch["sides"][number] => Boolean(side));
@@ -3145,20 +3298,54 @@ function TeamTieCard({
 function FinalStandingsView({ standings }: { standings: StageStanding[] }) {
   if (standings.length === 0) return null;
 
+  const topThree = standings.filter((standing) => standing.rank >= 1 && standing.rank <= 3);
+  const remaining = standings.filter((standing) => standing.rank > 3);
+
   return (
     <div className="rounded-[1.6rem] bg-white p-4 shadow-[0_12px_30px_rgba(165,178,196,0.16)] ring-1 ring-white/80">
       <h3 className="text-[1.25rem] font-black text-slate-950">最终排名</h3>
-      <div className="mt-4 space-y-3">
-        {standings.map((standing) => (
-          <div key={standing.teamCode} className="flex items-center gap-3 rounded-[1rem] bg-[#f6f8fd] px-3 py-3">
-            <div className="grid h-9 w-9 place-items-center rounded-full bg-[#2d6cf6] text-[1rem] font-black text-white">
-              {standing.rank}
+      {topThree.length > 0 ? (
+        <div className="mt-4 space-y-3">
+          {topThree.map((standing) => (
+            <div key={`${standing.rank}-${standing.teamCode}`} className="flex items-center gap-3 rounded-[1rem] bg-[#f6f8fd] px-3 py-3">
+              <div className="grid h-9 w-9 place-items-center rounded-full bg-[#2d6cf6] text-[1rem] font-black text-white">
+                {standing.rank}
+              </div>
+              {isStandardTeamCode(standing.teamCode) ? <Flag code={standing.teamCode} className="scale-[1.35]" /> : null}
+              <p className="text-[1.02rem] font-black text-slate-900">{standing.teamNameZh || standing.teamName}</p>
             </div>
-            {isStandardTeamCode(standing.teamCode) ? <Flag code={standing.teamCode} className="scale-[1.35]" /> : null}
-            <p className="text-[1.02rem] font-black text-slate-900">{standing.teamNameZh || standing.teamName}</p>
+          ))}
+        </div>
+      ) : null}
+
+      {remaining.length > 0 ? (
+        <div className={cn(topThree.length > 0 ? "mt-4 border-t border-slate-100 pt-3" : "mt-4")}>
+          {topThree.length > 0 ? (
+            <p className="mb-2 text-[0.76rem] font-bold tracking-[0.04em] text-slate-400">其他名次</p>
+          ) : null}
+          <div className="divide-y divide-[#eef3fb] overflow-hidden rounded-[1rem] border border-[#e8edf8] bg-[#fafcff]">
+            {remaining.map((standing) => (
+              <div
+                key={`${standing.rank}-${standing.teamCode}`}
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="font-numeric inline-flex h-6 min-w-[1.75rem] shrink-0 items-center justify-center rounded-full bg-slate-100 px-1.5 text-[0.78rem] font-black text-slate-600 tabular-nums">
+                    {standing.rank}
+                  </span>
+                  {isStandardTeamCode(standing.teamCode) ? (
+                    <Flag code={standing.teamCode} className="shrink-0 scale-[1.05]" />
+                  ) : null}
+                  <span className="truncate text-[0.9rem] font-bold text-slate-800">
+                    {standing.teamNameZh || standing.teamName}
+                  </span>
+                </div>
+                <span className="shrink-0 text-[0.74rem] font-bold text-slate-400">第 {standing.rank} 名</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -3702,6 +3889,7 @@ function EventDetailContent() {
         roundRobinView: detail?.roundRobinView ?? null,
         teamKnockoutView: detail?.teamKnockoutView ?? null,
         presentationMode: detail?.presentationMode ?? data.presentationMode,
+        hasBronzeMatch: detail?.hasBronzeMatch ?? data.hasBronzeMatch ?? false,
       };
     });
   }, [data, detailMap]);
@@ -3720,6 +3908,7 @@ function EventDetailContent() {
   const currentRoundRobinView = currentDetail?.roundRobinView ?? data.roundRobinView ?? null;
   const currentTeamKnockoutView = currentDetail?.teamKnockoutView ?? data.teamKnockoutView ?? null;
   const currentPresentationMode = currentDetail?.presentationMode ?? data.presentationMode;
+  const currentHasBronzeMatch = currentDetail?.hasBronzeMatch ?? data.hasBronzeMatch ?? false;
   const currentSubEventMeta = subEventViews.find((subEvent) => subEvent.code === resolvedSubEvent);
   const isXT = currentSubEventMeta ? isXTSubEvent(currentSubEventMeta.code, currentSubEventMeta.nameZh || "") : false;
   const hasKnockoutCompanion = currentBracket.length > 0 || (currentTeamKnockoutView?.rounds.length ?? 0) > 0;
@@ -3788,6 +3977,7 @@ function EventDetailContent() {
                       selectedSubEvent={resolvedSubEvent}
                       champion={currentChampion}
                       isXT={isXT}
+                      hasBronzeMatch={currentHasBronzeMatch}
                       teamKnockoutView={currentTeamKnockoutView}
                       eventReturnHref={eventReturnHref}
                       eventId={params.eventId}
@@ -3847,6 +4037,7 @@ function EventDetailContent() {
                   selectedSubEvent={resolvedSubEvent}
                   champion={currentChampion}
                   isXT={isXT}
+                  hasBronzeMatch={currentHasBronzeMatch}
                   teamKnockoutView={currentTeamKnockoutView}
                   eventReturnHref={eventReturnHref}
                   eventId={params.eventId}

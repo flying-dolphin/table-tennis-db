@@ -266,16 +266,105 @@ function parseGames(value: string | null) {
   }
 }
 
+const VALID_PLACEMENT_SPANS = new Set([1, 3, 7, 15]);
+
+const BRONZE_MATCH_CATEGORY_CODES = new Set([
+  'ITTF_MIXED_TEAM_WORLD_CUP',
+  'OLYMPIC_GAMES',
+  'YOUTH_OLYMPIC_GAMES',
+  'CONTINENTAL_CUP',
+]);
+
+function extractWttPhaseFromMatchCode(matchCode: string | null | undefined): string | null {
+  const normalized = (matchCode ?? '').replace(/\s+/g, '').replace(/-+$/g, '').toUpperCase();
+  const match = normalized.match(/([A-Z0-9-]{4})\d{8}$/);
+  return match ? match[1] : null;
+}
+
+function parsePlacementRange(raw: string | null | undefined): { low: number; high: number } | null {
+  const text = (raw ?? '').trim();
+  if (!text) return null;
+  const upper = text.toUpperCase();
+
+  if (upper === 'BR' || upper === 'BRONZE' || upper === 'BRONZE MEDAL' || upper === 'BRONZE MATCH') {
+    return { low: 3, high: 4 };
+  }
+
+  const canonical = upper.match(/^P(\d{1,2})_(\d{1,2})$/);
+  if (canonical) {
+    const low = Number(canonical[1]);
+    const high = Number(canonical[2]);
+    if ((low === 3 && high === 4) || (low >= 5 && low < high && VALID_PLACEMENT_SPANS.has(high - low))) {
+      return { low, high };
+    }
+    return null;
+  }
+
+  const compact = upper.replace(/-+$/g, '');
+  if (/^\d{2,4}$/.test(compact)) {
+    const low = compact.length === 4 ? Number(compact.slice(0, 2)) : Number(compact.slice(0, 1));
+    const high = compact.length === 4 ? Number(compact.slice(2)) : Number(compact.slice(1));
+    if ((low === 3 && high === 4) || (low >= 5 && low < high && VALID_PLACEMENT_SPANS.has(high - low))) {
+      return { low, high };
+    }
+    return null;
+  }
+
+  if (/\bBRONZE\b/.test(upper)) {
+    return { low: 3, high: 4 };
+  }
+
+  const patterns = [
+    /\bPOSITIONS?\s+(\d{1,2})\s*(?:TO|-|–|&)\s*(\d{1,2})\b/,
+    /\bPOS\.?\s*(\d{1,2})\s*(?:TO|-|–|&)\s*(\d{1,2})\b/,
+    /\b(\d{1,2})\s*(?:TO|-|–)\s*(\d{1,2})\s*POS\.?\b/,
+    /\b(\d{1,2})(?:ST|ND|RD|TH)\s*(?:&|AND|-|–|TO|\/)\s*(\d{1,2})(?:ST|ND|RD|TH)\s*(?:PLACE|POS(?:ITION)?)?\b/,
+    /\b(\d{1,2})\s*(?:&|-|–)\s*(\d{1,2})\s*PLACE\b/,
+  ];
+  for (const pattern of patterns) {
+    const match = upper.match(pattern);
+    if (!match) continue;
+    const low = Number(match[1]);
+    const high = Number(match[2]);
+    if ((low === 3 && high === 4) || (low >= 5 && low < high && VALID_PLACEMENT_SPANS.has(high - low))) {
+      return { low, high };
+    }
+  }
+
+  return null;
+}
+
+function placementBlockRange(low: number, high: number): { blockLow: number; blockHigh: number } {
+  if (high - low === 1 && low >= 5) {
+    const blockLow = Math.floor((low - 1) / 4) * 4 + 1;
+    return { blockLow, blockHigh: blockLow + 3 };
+  }
+  return { blockLow: low, blockHigh: high };
+}
+
+function placementSpanOrder(span: number): number {
+  if (span >= 15) return 1;
+  if (span >= 7) return 2;
+  if (span >= 3) return 3;
+  return 5;
+}
+
 function roundLabel(round: string | null, roundZh: string | null) {
   const normalizedRound = round?.trim() ?? '';
   const normalizedRoundZh = roundZh?.trim() ?? '';
   const labels: Record<string, string> = {
+    F: '决赛',
     Final: '决赛',
     FNL: '决赛',
     'FNL-': '决赛',
+    BR: '铜牌赛',
+    '34--': '铜牌赛',
+    '34': '铜牌赛',
     Bronze: '铜牌赛',
+    SF: '半决赛',
     SemiFinal: '半决赛',
     SFNL: '半决赛',
+    QF: '四分之一决赛',
     QuarterFinal: '四分之一决赛',
     QFNL: '四分之一决赛',
     '8FNL': '16 强',
@@ -286,6 +375,11 @@ function roundLabel(round: string | null, roundZh: string | null) {
   };
 
   if (labels[normalizedRound]) return labels[normalizedRound];
+  const placement = parsePlacementRange(normalizedRound);
+  if (placement) {
+    if (placement.low === 3 && placement.high === 4) return '铜牌赛';
+    return `第${placement.low}-${placement.high}名排位赛`;
+  }
   if (normalizedRoundZh) return normalizedRoundZh;
   return normalizedRound || '轮次待补';
 }
@@ -1607,6 +1701,7 @@ type EventRoundRobinView = {
 
 type EventTeamKnockoutView = {
   mode: 'team_knockout_with_bronze';
+  hasBronzeMatch?: boolean;
   rounds: Array<{
     code: string;
     label: string;
@@ -2945,6 +3040,7 @@ function buildCurrentTeamTiesForSubEvent(eventId: number, subEventCode: string):
           t.stage_label AS stageZh,
           COALESCE(t.round_code, t.round_label, '') AS round,
           t.round_label AS roundZh,
+          t.status AS status,
           t.match_score AS matchScore,
           t.winner_side AS winnerSide,
           t.winner_team_code AS winnerTeamCode,
@@ -2953,7 +3049,7 @@ function buildCurrentTeamTiesForSubEvent(eventId: number, subEventCode: string):
           s.team_name AS teamName,
           s.is_winner AS isWinner
         FROM current_event_team_ties t
-        JOIN current_event_team_tie_sides s ON s.current_team_tie_id = t.current_team_tie_id
+        LEFT JOIN current_event_team_tie_sides s ON s.current_team_tie_id = t.current_team_tie_id
         WHERE t.event_id = ?
           AND t.sub_event_type_code = ?
         ORDER BY t.current_team_tie_id ASC, s.side_no ASC
@@ -2966,13 +3062,14 @@ function buildCurrentTeamTiesForSubEvent(eventId: number, subEventCode: string):
     stageZh: string | null;
     round: string;
     roundZh: string | null;
+    status: string | null;
     matchScore: string | null;
     winnerSide: string | null;
     winnerTeamCode: string | null;
-    sideNo: number;
+    sideNo: number | null;
     teamCode: string | null;
     teamName: string | null;
-    isWinner: number;
+    isWinner: number | null;
   }>;
 
   const bracketSideMap = new Map(
@@ -2983,7 +3080,9 @@ function buildCurrentTeamTiesForSubEvent(eventId: number, subEventCode: string):
             SELECT
               external_unit_code AS externalMatchCode,
               side_a_team_code AS sideATeamCode,
-              side_b_team_code AS sideBTeamCode
+              side_b_team_code AS sideBTeamCode,
+              match_score AS matchScore,
+              winner_side AS winnerSide
             FROM current_event_brackets
             WHERE event_id = ?
               AND sub_event_type_code = ?
@@ -2994,12 +3093,16 @@ function buildCurrentTeamTiesForSubEvent(eventId: number, subEventCode: string):
         externalMatchCode: string;
         sideATeamCode: string | null;
         sideBTeamCode: string | null;
+        matchScore: string | null;
+        winnerSide: string | null;
       }>
     ).map((row) => [
-      row.externalMatchCode,
+      normalizeExternalMatchCode(row.externalMatchCode),
       {
         sideATeamCode: row.sideATeamCode,
         sideBTeamCode: row.sideBTeamCode,
+        matchScore: row.matchScore,
+        winnerSide: row.winnerSide,
       },
     ]),
   );
@@ -3104,41 +3207,113 @@ function buildCurrentTeamTiesForSubEvent(eventId: number, subEventCode: string):
     rubberMap.set(rubber.tieId, current);
   }
 
-  const ties = new Map<string, TeamTie>();
+  const ties = new Map<
+    string,
+    {
+      tie: TeamTie;
+      status: string | null;
+      winnerSide: string | null;
+      sideWinnerNo: number | null;
+      bracketSide: {
+        sideATeamCode: string | null;
+        sideBTeamCode: string | null;
+        matchScore: string | null;
+        winnerSide: string | null;
+      } | null;
+    }
+  >();
   for (const row of tieRows) {
     const key = String(row.tieId);
-    const current =
+    const bracketSide = row.externalMatchCode
+      ? bracketSideMap.get(normalizeExternalMatchCode(row.externalMatchCode)) ?? null
+      : null;
+    const entry =
       ties.get(key) ??
       {
-        tieId: key,
-        scheduleMatchId: row.tieId,
-        externalMatchCode: row.externalMatchCode,
-        stage: row.stage,
-        stageZh: row.stageZh,
-        round: row.round,
-        roundZh: row.roundZh,
-        teamA: { code: '', name: '', nameZh: null },
-        teamB: { code: '', name: '', nameZh: null },
-        scoreA: 0,
-        scoreB: 0,
-        winnerCode: row.winnerTeamCode,
-        rubbers: rubberMap.get(row.tieId) ?? [],
+        tie: {
+          tieId: key,
+          scheduleMatchId: row.tieId,
+          externalMatchCode: row.externalMatchCode,
+          stage: row.stage,
+          stageZh: row.stageZh,
+          round: row.round,
+          roundZh: row.roundZh,
+          teamA: { code: '', name: '', nameZh: null },
+          teamB: { code: '', name: '', nameZh: null },
+          scoreA: 0,
+          scoreB: 0,
+          winnerCode: row.winnerTeamCode && row.winnerTeamCode !== 'TBD' ? row.winnerTeamCode : null,
+          rubbers: rubberMap.get(row.tieId) ?? [],
+        },
+        status: row.status,
+        winnerSide: row.winnerSide,
+        sideWinnerNo: null,
+        bracketSide,
       };
-    const bracketSide = row.externalMatchCode ? bracketSideMap.get(row.externalMatchCode) : null;
+    const current = entry.tie;
     if (row.sideNo === 1) {
-      const teamCode = row.teamCode ?? bracketSide?.sideATeamCode ?? 'TBD';
-      current.teamA = { code: teamCode, name: row.teamName ?? teamCode, nameZh: null };
+      const teamCode =
+        row.teamCode && row.teamCode !== 'TBD'
+          ? row.teamCode
+          : bracketSide?.sideATeamCode ?? row.teamCode ?? 'TBD';
+      const displayName =
+        row.teamName && row.teamName !== 'TBD'
+          ? row.teamName
+          : teamCode;
+      current.teamA = { code: teamCode, name: displayName, nameZh: null };
+      if (row.isWinner === 1) entry.sideWinnerNo = 1;
     } else if (row.sideNo === 2) {
-      const teamCode = row.teamCode ?? bracketSide?.sideBTeamCode ?? 'TBD';
-      current.teamB = { code: teamCode, name: row.teamName ?? teamCode, nameZh: null };
+      const teamCode =
+        row.teamCode && row.teamCode !== 'TBD'
+          ? row.teamCode
+          : bracketSide?.sideBTeamCode ?? row.teamCode ?? 'TBD';
+      const displayName =
+        row.teamName && row.teamName !== 'TBD'
+          ? row.teamName
+          : teamCode;
+      current.teamB = { code: teamCode, name: displayName, nameZh: null };
+      if (row.isWinner === 1) entry.sideWinnerNo = 2;
     }
-    const parsed = parseTieScore(row.matchScore);
+    const parsed = parseTieScore(row.matchScore) ?? parseTieScore(bracketSide?.matchScore);
     current.scoreA = parsed?.scoreA ?? 0;
     current.scoreB = parsed?.scoreB ?? 0;
-    ties.set(key, current);
+    ties.set(key, entry);
   }
 
-  return Array.from(ties.values()).sort((left, right) => Number(left.tieId) - Number(right.tieId));
+  return Array.from(ties.values())
+    .map(({ tie, status, winnerSide, sideWinnerNo, bracketSide }) => {
+      if (!tie.teamA.code || tie.teamA.code === 'TBD') {
+        const fallbackA = bracketSide?.sideATeamCode ?? tie.teamA.code;
+        if (fallbackA) tie.teamA = { code: fallbackA, name: fallbackA, nameZh: null };
+      }
+      if (!tie.teamB.code || tie.teamB.code === 'TBD') {
+        const fallbackB = bracketSide?.sideBTeamCode ?? tie.teamB.code;
+        if (fallbackB) tie.teamB = { code: fallbackB, name: fallbackB, nameZh: null };
+      }
+
+      if (!tie.winnerCode) {
+        const resolvedSide =
+          winnerSide ??
+          (sideWinnerNo === 1 ? 'A' : sideWinnerNo === 2 ? 'B' : null) ??
+          bracketSide?.winnerSide ??
+          ((status === 'completed' || status === 'walkover') && tie.scoreA !== tie.scoreB
+            ? tie.scoreA > tie.scoreB
+              ? 'A'
+              : 'B'
+            : null);
+        const candidate =
+          resolvedSide === 'A'
+            ? tie.teamA.code
+            : resolvedSide === 'B'
+              ? tie.teamB.code
+              : null;
+        tie.winnerCode = candidate && candidate !== 'TBD' ? candidate : null;
+      }
+
+      return tie;
+    })
+    .filter((tie) => Boolean(tie.teamA.code && tie.teamB.code))
+    .sort((left, right) => Number(left.tieId) - Number(right.tieId));
 }
 
 function buildRoundRobinView(eventId: number, subEventCode: string, override: ManualEventOverride): EventRoundRobinView {
@@ -4047,29 +4222,158 @@ function isMainTeamRoundCode(code: string) {
   return !code.includes(':') || code.startsWith('main:') || code.startsWith('main-');
 }
 
-function teamTieRoundMeta(round: string, roundZh: string | null) {
+function teamTieRoundMeta(
+  round: string,
+  roundZh: string | null,
+  stage?: string | null,
+  externalMatchCode?: string | null,
+): { code: string; label: string; order: number; placement?: { low: number; high: number } } {
   const trimmed = round?.trim() ?? '';
   const rawRoundAliases: Record<string, string> = {
     F: 'Final',
     FNL: 'Final',
     'FNL-': 'Final',
+    BR: 'Bronze',
+    '34': 'Bronze',
+    '34--': 'Bronze',
+    Bronze: 'Bronze',
+    BRONZE: 'Bronze',
     SF: 'SemiFinal',
     SFNL: 'SemiFinal',
     QF: 'QuarterFinal',
     QFNL: 'QuarterFinal',
     '8FNL': 'R16',
   };
-  const normalized = rawRoundAliases[trimmed] ?? NUMERIC_TEAM_ROUND_ALIAS[trimmed] ?? trimmed;
+  const normalized = rawRoundAliases[trimmed] ?? rawRoundAliases[trimmed.toUpperCase()] ?? NUMERIC_TEAM_ROUND_ALIAS[trimmed] ?? trimmed;
   const meta = TEAM_ROUND_META[normalized];
   if (meta) {
     const trimmedZh = roundZh?.trim() ?? '';
     const useStandardLabel =
       !trimmedZh ||
       /^\d+$/.test(trimmedZh) ||
-      Boolean(rawRoundAliases[trimmedZh.toUpperCase()]);
+      Boolean(rawRoundAliases[trimmedZh]) ||
+      Boolean(rawRoundAliases[trimmedZh.toUpperCase()]) ||
+      /^(?:34--?|br|bronze(?:\s+medal)?)$/i.test(trimmedZh);
     return { code: meta.code, label: useStandardLabel ? meta.label : trimmedZh, order: meta.order };
   }
+
+  const phaseFromCode = extractWttPhaseFromMatchCode(externalMatchCode);
+  if (phaseFromCode) {
+    const phaseAlias = rawRoundAliases[phaseFromCode] ?? phaseFromCode;
+    const phaseMeta = TEAM_ROUND_META[phaseAlias];
+    if (phaseMeta && (!trimmed || trimmed.toUpperCase() === 'UNKNOWN')) {
+      return { code: phaseMeta.code, label: phaseMeta.label, order: phaseMeta.order };
+    }
+  }
+
+  const isPositionStage = Boolean(stage && /position/i.test(stage));
+  const placement =
+    parsePlacementRange(trimmed) ??
+    (phaseFromCode ? parsePlacementRange(phaseFromCode) : null) ??
+    parsePlacementRange(roundZh) ??
+    (isPositionStage ? parsePlacementRange(stage) : null);
+  if (placement) {
+    if (placement.low === 3 && placement.high === 4) {
+      return { code: 'Bronze', label: '铜牌赛', order: TEAM_ROUND_META.Bronze.order };
+    }
+    return {
+      code: `P${placement.low}_${placement.high}`,
+      label: `第${placement.low}-${placement.high}名`,
+      order: placementSpanOrder(placement.high - placement.low),
+      placement,
+    };
+  }
+
   return { code: round || 'unknown', label: roundZh?.trim() || round || '轮次待补', order: 0 };
+}
+
+function eventUsesBronzeMatch(
+  eventId: number,
+  subEventCode: string,
+  hasExplicitBronzeMatch: boolean,
+): boolean {
+  if (hasExplicitBronzeMatch) return true;
+
+  const sessionRows = db
+    .prepare(
+      `
+        SELECT parsed_rounds_json AS parsedRoundsJson
+        FROM current_event_session_schedule
+        WHERE event_id = ?
+          AND parsed_rounds_json IS NOT NULL
+      `,
+    )
+    .all(eventId) as Array<{ parsedRoundsJson: string | null }>;
+
+  for (const row of sessionRows) {
+    if (!row.parsedRoundsJson) continue;
+    try {
+      const parsed = JSON.parse(row.parsedRoundsJson) as Array<{
+        sub_event_code?: string | null;
+        round_code?: string | null;
+        position_range?: unknown;
+      }>;
+      if (!Array.isArray(parsed)) continue;
+      for (const item of parsed) {
+        if (item.sub_event_code && item.sub_event_code !== subEventCode) continue;
+        if (item.round_code === 'BR') return true;
+        if (
+          Array.isArray(item.position_range) &&
+          item.position_range.length === 2 &&
+          Number(item.position_range[0]) === 3 &&
+          Number(item.position_range[1]) === 4
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore malformed session schedule JSON
+    }
+  }
+
+  const eventRow = db
+    .prepare(
+      `
+        SELECT category_code AS categoryCode, name
+        FROM events
+        WHERE event_id = ?
+      `,
+    )
+    .get(eventId) as { categoryCode: string | null; name: string | null } | undefined;
+
+  if (!eventRow) return false;
+  if (eventRow.categoryCode && BRONZE_MATCH_CATEGORY_CODES.has(eventRow.categoryCode)) {
+    return true;
+  }
+  if (eventRow.name && /mixed team world cup/i.test(eventRow.name)) {
+    return true;
+  }
+  return false;
+}
+
+function collectPlacementDeciderStandings(
+  rounds: EventTeamKnockoutView['rounds'],
+  pushStanding: (code: string | null | undefined, rank: number) => void,
+) {
+  const deciders: Array<{ low: number; high: number; tie: TeamTie }> = [];
+  for (const round of rounds) {
+    const baseCode = baseTeamRoundCode(round.code);
+    const placement = parsePlacementRange(baseCode);
+    if (!placement || placement.low < 5 || placement.high - placement.low !== 1) continue;
+    for (const tie of round.ties) {
+      if (!tie.winnerCode) continue;
+      if (!tie.teamA.code || !tie.teamB.code || tie.teamA.code === 'TBD' || tie.teamB.code === 'TBD') continue;
+      deciders.push({ low: placement.low, high: placement.high, tie });
+    }
+  }
+
+  deciders.sort((left, right) => left.low - right.low);
+  for (const { low, high, tie } of deciders) {
+    const winner = tie.winnerCode!;
+    const loser = winner === tie.teamA.code ? tie.teamB.code : tie.teamA.code;
+    pushStanding(winner, low);
+    pushStanding(loser, high);
+  }
 }
 
 type TeamDrawRoundRecord = {
@@ -4276,7 +4580,7 @@ function buildCurrentBracketTeamTiesForSubEvent(eventId: number, subEventCode: s
 
   return rows
     .map((row): TeamTie | null => {
-      const meta = teamTieRoundMeta(row.round, null);
+      const meta = teamTieRoundMeta(row.round, null, row.stage, row.externalMatchCode);
       if (meta.order <= 0 || !row.sideATeamCode || !row.sideBTeamCode) return null;
 
       const parsed = parseTieScore(row.matchScore);
@@ -4289,7 +4593,7 @@ function buildCurrentBracketTeamTiesForSubEvent(eventId: number, subEventCode: s
         externalMatchCode: row.externalMatchCode,
         stage: row.stage,
         stageZh: row.stage,
-        round: row.round,
+        round: meta.code,
         roundZh: meta.label,
         teamA: teamLabelFromCode(row.sideATeamCode),
         teamB: teamLabelFromCode(row.sideBTeamCode),
@@ -4313,6 +4617,7 @@ function buildAutoTeamKnockoutView(eventId: number, subEventCode: string): Event
   const bronzeTie = rounds.find((r) => baseTeamRoundCode(r.code) === 'Bronze' && isMainTeamRoundCode(r.code))?.ties[0] ?? null;
   const semiFinalTies =
     rounds.find((r) => baseTeamRoundCode(r.code) === 'SemiFinal' && isMainTeamRoundCode(r.code))?.ties ?? [];
+  const usesBronzeMatch = eventUsesBronzeMatch(eventId, subEventCode, Boolean(bronzeTie));
 
   const standings: StageStanding[] = [];
   const seen = new Set<string>();
@@ -4334,7 +4639,7 @@ function buildAutoTeamKnockoutView(eventId: number, subEventCode: string): Event
     const fourth = third === bronzeTie.teamA.code ? bronzeTie.teamB.code : bronzeTie.teamA.code;
     pushStanding(third, 3);
     pushStanding(fourth, 4);
-  } else {
+  } else if (!usesBronzeMatch) {
     for (const tie of semiFinalTies) {
       if (!tie.winnerCode) continue;
       const loser = tie.winnerCode === tie.teamA.code ? tie.teamB.code : tie.teamA.code;
@@ -4343,16 +4648,20 @@ function buildAutoTeamKnockoutView(eventId: number, subEventCode: string): Event
     }
   }
 
+  collectPlacementDeciderStandings(rounds, pushStanding);
+  standings.sort((left, right) => left.rank - right.rank);
+
   const thirdPlaces = standings.filter((s) => s.rank === 3);
   return {
     mode: 'team_knockout_with_bronze',
+    hasBronzeMatch: usesBronzeMatch,
     rounds,
     finalStandings: standings,
     podium: {
       champion: standings.find((s) => s.rank === 1) ?? null,
       runnerUp: standings.find((s) => s.rank === 2) ?? null,
       thirdPlace: thirdPlaces[0] ?? null,
-      thirdPlaceSecond: !bronzeTie?.winnerCode ? thirdPlaces[1] ?? null : null,
+      thirdPlaceSecond: !usesBronzeMatch ? thirdPlaces[1] ?? null : null,
     },
     finalTie,
     bronzeTie,
@@ -4360,7 +4669,9 @@ function buildAutoTeamKnockoutView(eventId: number, subEventCode: string): Event
 }
 
 function buildCurrentTeamKnockoutView(eventId: number, subEventCode: string): EventTeamKnockoutView | null {
-  const importedTies = buildCurrentTeamTiesForSubEvent(eventId, subEventCode).filter((tie) => !/^GP\d+/i.test(tie.round));
+  const importedTies = buildCurrentTeamTiesForSubEvent(eventId, subEventCode).filter(
+    (tie) => !/^(?:GP|G)\d+$/i.test(tie.round) && tie.stage !== 'PRELIMINARY',
+  );
   const importedExternalCodes = new Set(
     importedTies.map((tie) => normalizeExternalMatchCode(tie.externalMatchCode)).filter(Boolean),
   );
@@ -4372,28 +4683,45 @@ function buildCurrentTeamKnockoutView(eventId: number, subEventCode: string): Ev
 
   const rounds = Array.from(
     ties.reduce((map, tie) => {
-      const meta = teamTieRoundMeta(tie.round, tie.roundZh);
+      const meta = teamTieRoundMeta(tie.round, tie.roundZh, tie.stageZh || tie.stage, tie.externalMatchCode);
       if (meta.order <= 0) return map;
-      const current = map.get(meta.code) ?? {
-        code: meta.code,
-        label: meta.label,
-        order: meta.order,
+
+      let roundCode = meta.code;
+      let roundLabelText = meta.label;
+      let roundOrder = meta.order;
+
+      if (meta.placement && meta.placement.low >= 5) {
+        const { blockLow, blockHigh } = placementBlockRange(meta.placement.low, meta.placement.high);
+        const deciderTieBreak =
+          meta.placement.high - meta.placement.low === 1
+            ? Math.floor((meta.placement.low - blockLow) / 2)
+            : 0;
+        roundCode = `position-${blockLow}-${blockHigh}:${meta.code}`;
+        roundLabelText = `第${blockLow}-${blockHigh}名排位赛 ${meta.label}`;
+        roundOrder = -blockLow * 100 + meta.order + deciderTieBreak;
+      }
+
+      const current = map.get(roundCode) ?? {
+        code: roundCode,
+        label: roundLabelText,
+        order: roundOrder,
         ties: [] as TeamTie[],
       };
       current.ties.push(tie);
-      map.set(meta.code, current);
+      map.set(roundCode, current);
       return map;
     }, new Map<string, { code: string; label: string; order: number; ties: TeamTie[] }>())
       .values(),
   ).sort((left, right) => right.order - left.order);
 
   if (rounds.length === 0) return null;
-  const finalTie = rounds.find((r) => r.code === 'Final' || r.code === 'F')?.ties[0] ?? null;
-  const bronzeTie = rounds.find((r) => r.code === 'Bronze')?.ties[0] ?? null;
+  const finalTie = rounds.find((r) => baseTeamRoundCode(r.code) === 'Final' && isMainTeamRoundCode(r.code))?.ties[0] ?? null;
+  const bronzeTie = rounds.find((r) => baseTeamRoundCode(r.code) === 'Bronze' && isMainTeamRoundCode(r.code))?.ties[0] ?? null;
+  const usesBronzeMatch = eventUsesBronzeMatch(eventId, subEventCode, Boolean(bronzeTie));
   const standings: StageStanding[] = [];
   const seen = new Set<string>();
   const pushStanding = (code: string | null | undefined, rank: number) => {
-    if (!code || seen.has(code)) return;
+    if (!code || code === 'TBD' || seen.has(code)) return;
     seen.add(code);
     standings.push(buildStageStanding(code, rank));
   };
@@ -4408,8 +4736,8 @@ function buildCurrentTeamKnockoutView(eventId: number, subEventCode: string): Ev
     const fourth = third === bronzeTie.teamA.code ? bronzeTie.teamB.code : bronzeTie.teamA.code;
     pushStanding(third, 3);
     pushStanding(fourth, 4);
-  } else if (!bronzeTie) {
-    const semiFinalTies = rounds.find((r) => r.code === 'SemiFinal')?.ties ?? [];
+  } else if (!usesBronzeMatch) {
+    const semiFinalTies = rounds.find((r) => baseTeamRoundCode(r.code) === 'SemiFinal' && isMainTeamRoundCode(r.code))?.ties ?? [];
     for (const tie of semiFinalTies) {
       if (!tie.winnerCode) continue;
       const loser = tie.winnerCode === tie.teamA.code ? tie.teamB.code : tie.teamA.code;
@@ -4418,16 +4746,20 @@ function buildCurrentTeamKnockoutView(eventId: number, subEventCode: string): Ev
     }
   }
 
+  collectPlacementDeciderStandings(rounds, pushStanding);
+  standings.sort((left, right) => left.rank - right.rank);
+
   const thirdPlaces = standings.filter((s) => s.rank === 3);
   return {
     mode: 'team_knockout_with_bronze',
+    hasBronzeMatch: usesBronzeMatch,
     rounds,
     finalStandings: standings,
     podium: {
       champion: standings.find((s) => s.rank === 1) ?? null,
       runnerUp: standings.find((s) => s.rank === 2) ?? null,
       thirdPlace: thirdPlaces[0] ?? null,
-      thirdPlaceSecond: !bronzeTie ? thirdPlaces[1] ?? null : null,
+      thirdPlaceSecond: !usesBronzeMatch ? thirdPlaces[1] ?? null : null,
     },
     finalTie,
     bronzeTie,
@@ -5386,6 +5718,14 @@ export function getEventDetail(
           ? 'staged_round_robin'
           : 'knockout';
 
+    const hasBronzeMatch =
+      teamKnockoutView?.hasBronzeMatch ??
+      eventUsesBronzeMatch(
+        eventId,
+        subEventCode,
+        bracket.some((round) => round.code === 'Bronze' || round.code === 'BR'),
+      );
+
     return {
       code: subEventCode,
       champion: championForSubEvent(subEventCode, teamKnockoutView),
@@ -5394,6 +5734,7 @@ export function getEventDetail(
       roundRobinView,
       teamKnockoutView,
       presentationMode,
+      hasBronzeMatch,
     };
   };
 
@@ -5430,6 +5771,7 @@ export function getEventDetail(
     roundRobinView: lean ? null : dataForSelected?.roundRobinView ?? null,
     teamKnockoutView: lean ? null : dataForSelected?.teamKnockoutView ?? null,
     presentationMode: dataForSelected?.presentationMode ?? 'knockout',
+    hasBronzeMatch: dataForSelected?.hasBronzeMatch ?? false,
   };
 }
 

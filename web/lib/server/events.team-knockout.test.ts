@@ -232,3 +232,208 @@ test('match detail route supports historical team ties', () => {
   assert.equal(detail.match.matchScore, '2-3');
   assert.equal(detail.rubbers.length, 5);
 });
+
+test('mixed team world cup with pending bronze does not assign tied 3rd and renders placement groups & completed standings', () => {
+  const { db } = require('./db.ts');
+  const eventId = 966701;
+  db.exec('BEGIN');
+  try {
+    db.prepare(`
+      INSERT INTO events(event_id, year, name, category_code, lifecycle_status, time_zone)
+      VALUES (?, 2026, 'ITTF Mixed Team World Cup Test 2026', 'ITTF_MIXED_TEAM_WORLD_CUP', 'in_progress', 'Asia/Shanghai')
+    `).run(eventId);
+
+    const insertBracket = db.prepare(`
+      INSERT INTO current_event_brackets(
+        event_id, sub_event_type_code, draw_code, bracket_code, stage_code, round_code,
+        round_order, bracket_position, external_unit_code, side_a_team_code, side_b_team_code,
+        match_score, winner_side, status
+      ) VALUES (?, 'XT', 'MAIN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    insertBracket.run(eventId, 'SFNL', 'MAIN_DRAW', 'SF', 60, 1, 'TTEXTEAM--------------SFNL00010000', 'CHN', 'GER', '8-1', 'A', 'completed');
+    insertBracket.run(eventId, 'SFNL', 'MAIN_DRAW', 'SF', 60, 2, 'TTEXTEAM--------------SFNL00020000', 'KOR', 'JPN', '6-8', 'B', 'completed');
+    insertBracket.run(eventId, 'FNL-', 'MAIN_DRAW', 'F', 80, 1, 'TTEXTEAM--------------FNL-00010000', 'CHN', 'JPN', null, null, 'scheduled');
+    insertBracket.run(eventId, '34--', 'MAIN_DRAW', 'BR', 75, 1, 'TTEXTEAM--------------34--00010000', 'GER', 'KOR', null, null, 'scheduled');
+    insertBracket.run(eventId, '58--', 'POSITION_DRAW', 'P5_8', 97, 1, 'TTEXTEAM--------------58--00010000', 'FRA', 'TPE', '8-2', 'A', 'completed');
+    insertBracket.run(eventId, '58--', 'POSITION_DRAW', 'P5_8', 97, 2, 'TTEXTEAM--------------58--00020000', 'HKG', 'RUS', '6-8', 'B', 'completed');
+    insertBracket.run(eventId, '56--', 'POSITION_DRAW', 'P5_6', 99, 1, 'TTEXTEAM--------------56--00010000', 'FRA', 'RUS', null, null, 'scheduled');
+    insertBracket.run(eventId, '78--', 'POSITION_DRAW', 'P7_8', 99, 1, 'TTEXTEAM--------------78--00010000', 'TPE', 'HKG', null, null, 'scheduled');
+    insertBracket.run(eventId, '1316', 'POSITION_DRAW', 'P13_16', 97, 1, 'TTEXTEAM--------------131600010000', 'IND', 'POL', '8-7', 'A', 'completed');
+    insertBracket.run(eventId, '1316', 'POSITION_DRAW', 'P13_16', 97, 2, 'TTEXTEAM--------------131600020000', 'SWE', 'USA', '8-2', 'A', 'completed');
+    insertBracket.run(eventId, '1314', 'POSITION_DRAW', 'P13_14', 99, 1, 'TTEXTEAM--------------131400010000', 'IND', 'SWE', null, null, 'scheduled');
+    insertBracket.run(eventId, '1516', 'POSITION_DRAW', 'P15_16', 99, 1, 'TTEXTEAM--------------151600010000', 'POL', 'USA', '3-8', 'B', 'completed');
+
+    const detail = getEventDetail(eventId, 'XT');
+    const view = detail.teamKnockoutView;
+    assert.ok(view, 'expected teamKnockoutView');
+    assert.equal(view.hasBronzeMatch, true);
+    assert.ok(view.bronzeTie, 'expected scheduled bronze tie');
+    assert.equal(view.bronzeTie.teamA.code, 'GER');
+    assert.equal(view.bronzeTie.teamB.code, 'KOR');
+    assert.equal(view.podium.thirdPlace, null, 'pending bronze match must not emit tied 3rd');
+    assert.equal(view.podium.thirdPlaceSecond, null);
+
+    // Only completed 15-16 decider should appear in finalStandings right now
+    assert.deepEqual(
+      view.finalStandings.map((s) => [s.rank, s.teamCode]),
+      [[15, 'USA'], [16, 'POL']],
+    );
+
+    const roundCodes = view.rounds.map((r) => r.code);
+    assert.ok(roundCodes.includes('position-5-8:P5_8'));
+    assert.ok(roundCodes.includes('position-5-8:P5_6'));
+    assert.ok(roundCodes.includes('position-5-8:P7_8'));
+    assert.ok(roundCodes.includes('position-13-16:P13_16'));
+    assert.ok(roundCodes.includes('position-13-16:P15_16'));
+
+    // Once bronze finishes, 3rd and 4th should be assigned cleanly (no dual bronze)
+    db.prepare(`
+      UPDATE current_event_brackets
+      SET match_score = '5-8', winner_side = 'B', status = 'completed'
+      WHERE event_id = ? AND external_unit_code = 'TTEXTEAM--------------34--00010000'
+    `).run(eventId);
+    const afterBronze = getEventDetail(eventId, 'XT').teamKnockoutView;
+    assert.deepEqual(
+      afterBronze.finalStandings.map((s) => [s.rank, s.teamCode]),
+      [[3, 'KOR'], [4, 'GER'], [15, 'USA'], [16, 'POL']],
+    );
+    assert.equal(afterBronze.podium.thirdPlace?.teamCode, 'KOR');
+    assert.equal(afterBronze.podium.thirdPlaceSecond, null);
+  } finally {
+    db.exec('ROLLBACK');
+  }
+});
+
+test('bronze-format event without synced bronze tie still suppresses tied 3rd, while WTTC keeps tied 3rd', () => {
+  const { db } = require('./db.ts');
+  db.exec('BEGIN');
+  try {
+    for (const [eventId, categoryCode, name, expectDualThird] of [
+      [966702, 'ITTF_MIXED_TEAM_WORLD_CUP', 'ITTF Mixed Team World Cup Pending Sync', false],
+      [966703, 'ITTF_WTTC', 'ITTF World Team Championships Test', true],
+    ]) {
+      db.prepare(`
+        INSERT INTO events(event_id, year, name, category_code, lifecycle_status, time_zone)
+        VALUES (?, 2026, ?, ?, 'in_progress', 'Asia/Shanghai')
+      `).run(eventId, name, categoryCode);
+
+      const insertBracket = db.prepare(`
+        INSERT INTO current_event_brackets(
+          event_id, sub_event_type_code, draw_code, bracket_code, stage_code, round_code,
+          round_order, bracket_position, external_unit_code, side_a_team_code, side_b_team_code,
+          match_score, winner_side, status
+        ) VALUES (?, 'XT', 'MAIN', ?, 'MAIN_DRAW', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      insertBracket.run(eventId, 'SFNL', 'SF', 60, 1, 'TTEXTEAM--------------SFNL00010000', 'CHN', 'GER', '8-1', 'A', 'completed');
+      insertBracket.run(eventId, 'SFNL', 'SF', 60, 2, 'TTEXTEAM--------------SFNL00020000', 'KOR', 'JPN', '6-8', 'B', 'completed');
+      insertBracket.run(eventId, 'FNL-', 'F', 80, 1, 'TTEXTEAM--------------FNL-00010000', 'CHN', 'JPN', null, null, 'scheduled');
+
+      const view = getEventDetail(eventId, 'XT').teamKnockoutView;
+      assert.equal(view.hasBronzeMatch, !expectDualThird);
+      if (expectDualThird) {
+        assert.deepEqual(view.finalStandings.map((s) => [s.rank, s.teamCode]), [[3, 'GER'], [3, 'KOR']]);
+        assert.equal(view.podium.thirdPlace?.teamCode, 'GER');
+        assert.equal(view.podium.thirdPlaceSecond?.teamCode, 'KOR');
+      } else {
+        assert.deepEqual(view.finalStandings, []);
+        assert.equal(view.podium.thirdPlace, null);
+        assert.equal(view.podium.thirdPlaceSecond, null);
+      }
+    }
+  } finally {
+    db.exec('ROLLBACK');
+  }
+});
+
+test('legacy UNKNOWN round_code ties still resolve bronze and placement rounds from external_match_code', () => {
+  const { db } = require('./db.ts');
+  const eventId = 966704;
+  db.exec('BEGIN');
+  try {
+    db.prepare(`
+      INSERT INTO events(event_id, year, name, category_code, lifecycle_status, time_zone)
+      VALUES (?, 2026, 'Legacy Unknown Round Fallback Test', 'ITTF_MIXED_TEAM_WORLD_CUP', 'in_progress', 'Asia/Shanghai')
+    `).run(eventId);
+
+    for (const [code, teamA, teamB] of [
+      ['TTEXTEAM--------------34--00010000', 'GER', 'KOR'],
+      ['TTEXTEAM--------------58--00010000', 'FRA', 'TPE'],
+    ]) {
+      const id = db.prepare(`
+        INSERT INTO current_event_team_ties(
+          event_id, sub_event_type_code, stage_code, round_code, external_match_code, status
+        ) VALUES (?, 'XT', 'UNKNOWN', 'UNKNOWN', ?, 'scheduled')
+      `).run(eventId, code).lastInsertRowid;
+      db.prepare('INSERT INTO current_event_team_tie_sides(current_team_tie_id, side_no, team_code) VALUES (?, 1, ?)').run(id, teamA);
+      db.prepare('INSERT INTO current_event_team_tie_sides(current_team_tie_id, side_no, team_code) VALUES (?, 2, ?)').run(id, teamB);
+    }
+
+    const view = getEventDetail(eventId, 'XT').teamKnockoutView;
+    assert.ok(view?.bronzeTie, '34-- should resolve to bronzeTie even when stored as UNKNOWN');
+    assert.equal(view.bronzeTie.teamA.code, 'GER');
+    assert.ok(view.rounds.some((r) => r.code === 'position-5-8:P5_8'), '58-- should resolve to position-5-8:P5_8');
+  } finally {
+    db.exec('ROLLBACK');
+  }
+});
+
+test('completed placement ties derive winnerCode from winner_side/status even when winner_team_code or sides are missing, while live ties wait', () => {
+  const { db } = require('./db.ts');
+  const eventId = 966705;
+  db.exec('BEGIN');
+  try {
+    db.prepare(`
+      INSERT INTO events(event_id, year, name, category_code, lifecycle_status, time_zone)
+      VALUES (?, 2026, 'Placement Winner Derivation Test', 'ITTF_MIXED_TEAM_WORLD_CUP', 'in_progress', 'Asia/Shanghai')
+    `).run(eventId);
+
+    const insertBracket = db.prepare(`
+      INSERT INTO current_event_brackets(
+        event_id, sub_event_type_code, draw_code, bracket_code, stage_code, round_code,
+        round_order, bracket_position, external_unit_code, side_a_team_code, side_b_team_code,
+        match_score, winner_side, status
+      ) VALUES (?, 'XT', 'MAIN', ?, 'POSITION_DRAW', ?, 99, 1, ?, ?, ?, NULL, NULL, 'scheduled')
+    `);
+    insertBracket.run(eventId, '1112', 'P11_12', 'TTEXTEAM--------------111200010000', 'GBR', 'ROU');
+    insertBracket.run(eventId, '1314', 'P13_14', 'TTEXTEAM--------------131400010000', 'IND', 'SWE');
+    insertBracket.run(eventId, '910-', 'P9_10', 'TTEXTEAM--------------910-00010000', 'SVK', 'CRO');
+
+    // 11-12: completed with winner_side='B' but winner_team_code=NULL and NULL sides
+    const tie1112 = db.prepare(`
+      INSERT INTO current_event_team_ties(
+        event_id, sub_event_type_code, stage_code, round_code, external_match_code,
+        status, match_score, winner_side, winner_team_code
+      ) VALUES (?, 'XT', 'POSITION_DRAW', 'P11_12', 'TTEXTEAM--------------111200010000',
+        'completed', '5-8', 'B', NULL)
+    `).run(eventId).lastInsertRowid;
+    db.prepare('INSERT INTO current_event_team_tie_sides(current_team_tie_id, side_no, team_code) VALUES (?, 1, NULL), (?, 2, NULL)').run(tie1112, tie1112);
+
+    // 13-14: completed with no sides rows at all, no winner_side, only status='completed' + match_score='8-4'
+    db.prepare(`
+      INSERT INTO current_event_team_ties(
+        event_id, sub_event_type_code, stage_code, round_code, external_match_code,
+        status, match_score, winner_side, winner_team_code
+      ) VALUES (?, 'XT', 'POSITION_DRAW', 'P13_14', 'TTEXTEAM--------------131400010000',
+        'completed', '8-4', NULL, NULL)
+    `).run(eventId);
+
+    // 9-10: still live (no winner yet) -> must NOT enter finalStandings prematurely
+    const tie910 = db.prepare(`
+      INSERT INTO current_event_team_ties(
+        event_id, sub_event_type_code, stage_code, round_code, external_match_code,
+        status, match_score, winner_side, winner_team_code
+      ) VALUES (?, 'XT', 'POSITION_DRAW', 'P9_10', 'TTEXTEAM--------------910-00010000',
+        'live', '6-4', NULL, NULL)
+    `).run(eventId).lastInsertRowid;
+    db.prepare(`INSERT INTO current_event_team_tie_sides(current_team_tie_id, side_no, team_code) VALUES (?, 1, 'SVK'), (?, 2, 'CRO')`).run(tie910, tie910);
+
+    const view = getEventDetail(eventId, 'XT').teamKnockoutView;
+    assert.deepEqual(
+      view.finalStandings.map((s) => [s.rank, s.teamCode]),
+      [[11, 'ROU'], [12, 'GBR'], [13, 'IND'], [14, 'SWE']],
+    );
+  } finally {
+    db.exec('ROLLBACK');
+  }
+});
