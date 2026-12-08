@@ -27,3 +27,32 @@ test('groups schedule matches by Beijing date instead of event-local date', () =
     },
   ]);
 });
+
+test('falls back to scheduledLocalAt date when eventTimeZone is missing or invalid', () => {
+  const days = [
+    {
+      localDate: '2026-12-09',
+      matches: [
+        {
+          scheduleMatchId: 'cm:1',
+          subEventTypeCode: 'WS',
+          scheduledLocalAt: '2026-12-09T13:30:00',
+          scheduledUtcAt: null,
+        },
+      ],
+    },
+  ];
+
+  assert.deepEqual(regroupScheduleDaysByBeijingDate(days, null, 'WS'), [
+    {
+      localDate: '2026-12-09',
+      matches: days[0].matches,
+    },
+  ]);
+  assert.deepEqual(regroupScheduleDaysByBeijingDate(days, 'Invalid/Zone', 'WS'), [
+    {
+      localDate: '2026-12-09',
+      matches: days[0].matches,
+    },
+  ]);
+});

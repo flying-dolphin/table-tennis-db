@@ -35,15 +35,20 @@ function zonedLocalDateTimeToDate(localDateTime: string, timeZone: string) {
   );
 
   let guessMs = targetUtcMs;
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  } catch {
+    return null;
+  }
 
   for (let i = 0; i < 3; i += 1) {
     const parts = formatter.formatToParts(new Date(guessMs));
@@ -82,6 +87,13 @@ export function getScheduleMatchBeijingDate<T extends BeijingScheduleMatchLike>(
     const date = zonedLocalDateTimeToDate(match.scheduledLocalAt, eventTimeZone);
     if (date && !Number.isNaN(date.getTime())) {
       return formatDateInTimeZone(date, 'Asia/Shanghai');
+    }
+  }
+
+  if (match.scheduledLocalAt) {
+    const localDate = match.scheduledLocalAt.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(localDate)) {
+      return localDate;
     }
   }
 
