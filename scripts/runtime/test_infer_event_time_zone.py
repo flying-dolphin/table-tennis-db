@@ -52,6 +52,36 @@ class InferEventTimeZoneTests(unittest.TestCase):
         self.assertIsNone(result.time_zone)
         self.assertIn("multi-zone country", result.reason)
 
+    def test_hong_kong_and_all_configured_mappings_are_valid(self):
+        event = module.EventTimezoneInput(
+            event_id=3255,
+            name="WTT Finals Hong Kong 2026",
+            calendar_location="HKG",
+            event_location="HKG",
+        )
+        result = module.infer_time_zone(event)
+        self.assertEqual(result.time_zone, "Asia/Hong_Kong")
+        self.assertEqual(result.source, "city")
+
+        hkg_code_only = module.EventTimezoneInput(
+            event_id=9999,
+            name="WTT Finals 2026",
+            calendar_location="HKG",
+            event_location="HKG",
+        )
+        code_result = module.infer_time_zone(hkg_code_only)
+        self.assertEqual(code_result.time_zone, "Asia/Hong_Kong")
+        self.assertEqual(code_result.source, "country")
+
+        for mapping in (
+            module.CITY_TIME_ZONES,
+            module.LOCATION_TIME_ZONES,
+            module.SINGLE_COUNTRY_TIME_ZONES,
+        ):
+            for key, tz in mapping.items():
+                with self.subTest(key=key, tz=tz):
+                    self.assertEqual(module.validate_time_zone(tz), tz)
+
 
 if __name__ == "__main__":
     unittest.main()
