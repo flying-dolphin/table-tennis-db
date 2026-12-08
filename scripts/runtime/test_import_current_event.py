@@ -109,6 +109,54 @@ class ImportCurrentEventTests(unittest.TestCase):
         self.assertIn("rc=9", output)
         self.assertIn("duration=", output)
 
+    def test_session_schedule_import_syncs_event_and_calendar_dates(self):
+        import import_current_event_session_schedule as sess_mod
+
+        self.assertEqual(("09-13 Dec", "12-09至12-13"), sess_mod.format_calendar_date_ranges("2026-12-09", "2026-12-13"))
+        self.assertEqual(("28 Jan-01 Feb", "01-28至02-01"), sess_mod.format_calendar_date_ranges("2026-01-28", "2026-02-01"))
+        self.assertEqual(("09 Dec", "12-09"), sess_mod.format_calendar_date_ranges("2026-12-09", "2026-12-09"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "test.db"
+            schedule_dir = Path(tmp) / "schedule"
+            schedule_dir.mkdir()
+            schedule = [
+                {"日期": "12月9日", "场次": "第01节", "时间": "12:00", "_parsed": []},
+                {"日期": "12月13日", "场次": "第10节", "时间": "20:00", "_parsed": []},
+            ]
+            (schedule_dir / "3255.json").write_text(json.dumps(schedule, ensure_ascii=False), encoding="utf-8")
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.executescript((RUNTIME_DIR.parents[1] / "scripts/db/schema.sql").read_text())
+                conn.execute(
+                    "INSERT INTO events (event_id, year, name, location, start_date, end_date) VALUES (3255, 2026, 'WTT Finals Hong Kong 2026', 'HKG', '2026-12-08', '2026-12-13')"
+                )
+                conn.execute(
+                    "INSERT INTO events_calendar (year, name, location, date_range, date_range_zh, start_date, end_date, event_id) VALUES (2026, 'WTT Finals Hong Kong 2026', 'HKG', '08-13 Dec', '12-08至12-13', '2026-12-08', '2026-12-13', 3255)"
+                )
+
+            # dry-run must not mutate tables
+            dry = subprocess.run([
+                sys.executable, "-B", str(RUNTIME_DIR / "import_current_event_session_schedule.py"),
+                "--db", str(db), "--dir", str(schedule_dir), "--event", "3255", "--dry-run",
+            ], capture_output=True, text=True)
+            self.assertEqual(0, dry.returncode, dry.stdout + dry.stderr)
+            self.assertIn("date_sync: 2026-12-08..2026-12-13 -> 2026-12-09..2026-12-13", dry.stdout)
+            with closing(sqlite3.connect(db)) as conn:
+                self.assertEqual(("2026-12-08", "2026-12-13"), conn.execute("SELECT start_date, end_date FROM events WHERE event_id=3255").fetchone())
+
+            # real run updates both events and events_calendar
+            res = subprocess.run([
+                sys.executable, "-B", str(RUNTIME_DIR / "import_current_event_session_schedule.py"),
+                "--db", str(db), "--dir", str(schedule_dir), "--event", "3255",
+            ], capture_output=True, text=True)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            with closing(sqlite3.connect(db)) as conn:
+                self.assertEqual(("2026-12-09", "2026-12-13"), conn.execute("SELECT start_date, end_date FROM events WHERE event_id=3255").fetchone())
+                self.assertEqual(
+                    ("2026-12-09", "2026-12-13", "09-13 Dec", "12-09至12-13"),
+                    conn.execute("SELECT start_date, end_date, date_range, date_range_zh FROM events_calendar WHERE event_id=3255").fetchone(),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

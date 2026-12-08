@@ -8,12 +8,99 @@ import argparse
 import json
 import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 import wtt_import_shared as legacy
 
 DEFAULT_DB_PATH = legacy.DEFAULT_DB_PATH
 DEFAULT_SCHEDULE_DIR = legacy.DEFAULT_SCHEDULE_DIR
+
+_MONTH_ABBR = (
+    "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
+
+
+def format_calendar_date_ranges(start_iso: str, end_iso: str) -> tuple[str, str]:
+    """生成与 events_calendar 一致的英文/中文日期区间字符串。"""
+    start = date.fromisoformat(start_iso)
+    end = date.fromisoformat(end_iso)
+    if start == end:
+        return (
+            f"{start.day:02d} {_MONTH_ABBR[start.month]}",
+            f"{start.month:02d}-{start.day:02d}",
+        )
+    if start.year == end.year and start.month == end.month:
+        date_range = f"{start.day:02d}-{end.day:02d} {_MONTH_ABBR[end.month]}"
+    else:
+        date_range = f"{start.day:02d} {_MONTH_ABBR[start.month]}-{end.day:02d} {_MONTH_ABBR[end.month]}"
+    date_range_zh = f"{start.month:02d}-{start.day:02d}至{end.month:02d}-{end.day:02d}"
+    return date_range, date_range_zh
+
+
+def sync_event_dates(
+    cursor: sqlite3.Cursor,
+    event_id: int,
+    event: dict,
+    sessions: list[dict],
+    *,
+    dry_run: bool,
+) -> dict | None:
+    """按赛程实际起止日期同步 events 与 events_calendar 的起止日期。"""
+    if not sessions:
+        return None
+
+    dates = [session["local_date"] for session in sessions]
+    start_iso = min(dates)
+    end_iso = max(dates)
+
+    old_start = event.get("start_date")
+    old_end = event.get("end_date")
+    events_changed = (old_start, old_end) != (start_iso, end_iso)
+    if events_changed and not dry_run:
+        cursor.execute(
+            "UPDATE events SET start_date = ?, end_date = ? WHERE event_id = ?",
+            (start_iso, end_iso, event_id),
+        )
+
+    calendar_updated = 0
+    has_calendar = cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events_calendar'"
+    ).fetchone()
+    if has_calendar:
+        stale_count = cursor.execute(
+            """
+            SELECT COUNT(*)
+            FROM events_calendar
+            WHERE event_id = ?
+              AND (COALESCE(start_date, '') <> ? OR COALESCE(end_date, '') <> ?)
+            """,
+            (event_id, start_iso, end_iso),
+        ).fetchone()[0]
+        if stale_count:
+            calendar_updated = stale_count
+            if not dry_run:
+                date_range, date_range_zh = format_calendar_date_ranges(start_iso, end_iso)
+                cursor.execute(
+                    """
+                    UPDATE events_calendar
+                    SET start_date = ?, end_date = ?, date_range = ?, date_range_zh = ?
+                    WHERE event_id = ?
+                    """,
+                    (start_iso, end_iso, date_range, date_range_zh, event_id),
+                )
+
+    if not events_changed and not calendar_updated:
+        return None
+    return {
+        "old_start": old_start,
+        "old_end": old_end,
+        "new_start": start_iso,
+        "new_end": end_iso,
+        "events_updated": events_changed,
+        "calendar_updated": calendar_updated,
+    }
 
 
 def upsert_session_rows(cursor: sqlite3.Cursor, event_id: int, sessions: list[dict]) -> int:
@@ -129,6 +216,10 @@ def import_one_file(
     if not dry_run:
         upsert_session_rows(cursor, event_id, sessions)
 
+    date_sync = None
+    if sessions and not parse_errors:
+        date_sync = sync_event_dates(cursor, event_id, event, sessions, dry_run=dry_run)
+
     if verbose:
         for session in sessions:
             time_repr = session["start_time"] or (
@@ -147,6 +238,7 @@ def import_one_file(
         "sessions": len(sessions),
         "parse_errors": parse_errors,
         "unmatched_segments": unmatched_segments,
+        "date_sync": date_sync,
     }
 
 
@@ -181,6 +273,13 @@ def main() -> int:
                 print(f"[{report['event_id']}] ERROR: {report['error']}")
             else:
                 print(f"[{report['event_id']}] {report['name']} -> {report['sessions']} sessions, {report['days']} days")
+                if report.get("date_sync"):
+                    ds = report["date_sync"]
+                    print(
+                        f"    date_sync: {ds['old_start']}..{ds['old_end']} -> "
+                        f"{ds['new_start']}..{ds['new_end']} "
+                        f"(events={'yes' if ds['events_updated'] else 'no'}, calendar={ds['calendar_updated']})"
+                    )
                 if report["parse_errors"]:
                     print(f"    parse_errors: {len(report['parse_errors'])}")
                 if report["unmatched_segments"]:
