@@ -159,6 +159,16 @@ class NormalizeRoundFromCategoryTests(unittest.TestCase):
             "Men's Singles - Quarter-Final": ("MAIN_DRAW", "QF"),
             "Women's Singles - Semi-Final": ("MAIN_DRAW", "SF"),
             "Men's Singles - Final": ("MAIN_DRAW", "F"),
+            "Mixed Teams - BRONZE MEDAL": ("MAIN_DRAW", "BR"),
+            "Mixed Teams - POSITIONS 5 To 8": ("POSITION_DRAW", "P5_8"),
+            "Mixed Teams - 5TH & 6TH PLACE": ("POSITION_DRAW", "P5_6"),
+            "Mixed Teams - 7TH & 8TH PLACE": ("POSITION_DRAW", "P7_8"),
+            "Mixed Teams - POSITIONS 9 To 12": ("POSITION_DRAW", "P9_12"),
+            "Mixed Teams - 9TH & 10TH PLACE": ("POSITION_DRAW", "P9_10"),
+            "Mixed Teams - 11TH & 12TH PLACE": ("POSITION_DRAW", "P11_12"),
+            "Mixed Teams - POSITIONS 13 To 16": ("POSITION_DRAW", "P13_16"),
+            "Mixed Teams - 13TH & 14TH PLACE": ("POSITION_DRAW", "P13_14"),
+            "Mixed Teams - 15TH & 16TH PLACE": ("POSITION_DRAW", "P15_16"),
         }
         for category, expected in cases.items():
             self.assertEqual(expected, normalize_round_from_category(category), category)

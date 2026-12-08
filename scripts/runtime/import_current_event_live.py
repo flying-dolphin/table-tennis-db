@@ -119,10 +119,23 @@ def parse_live_round_info(item: dict) -> legacy.RoundInfo:
     if round_info.stage_code != "UNKNOWN":
         return round_info
 
+    phase = legacy.extract_wtt_phase_from_match_code(item.get("match_code"))
+    if phase:
+        code_info = legacy.normalize_round(phase)
+        if code_info.stage_code != "UNKNOWN":
+            return code_info
+
     haystack = " ".join(
         str(item.get(key) or "")
         for key in ("round", "sub_event_name", "raw_title", "match_code")
     )
+
+    placement = legacy.parse_placement_range(haystack)
+    if placement is not None:
+        low, high = placement
+        if (low, high) == (3, 4):
+            return legacy.RoundInfo("MAIN_DRAW", "BR", None)
+        return legacy.RoundInfo("POSITION_DRAW", f"P{low}_{high}", None)
 
     round_match = re.search(r"Round of\s+(\d+)", haystack, re.IGNORECASE)
     if round_match:
@@ -145,6 +158,8 @@ def live_stage_label(round_info: legacy.RoundInfo) -> str | None:
         return "Preliminary"
     if round_info.stage_code == "MAIN_DRAW":
         return "Main Draw"
+    if round_info.stage_code == "POSITION_DRAW":
+        return "Position Draw"
     if round_info.stage_code == "UNKNOWN":
         return None
     return round_info.stage_code
@@ -547,13 +562,15 @@ def upsert_live_team_tie(cursor: sqlite3.Cursor, *, event_id: int, item: dict, n
             ).fetchone()
             if duplicate_row and int(duplicate_row[0]) != current_team_tie_id:
                 delete_current_event_team_tie(cursor, int(duplicate_row[0]))
+        if winner_side and not winner_team_code:
+            winner_team_code = winner_team_code_for_tie(cursor, current_team_tie_id, winner_side)
         cursor.execute(
             """
             UPDATE current_event_team_ties
             SET session_label = COALESCE(?, session_label),
                 table_no = COALESCE(?, table_no),
-                stage_code = COALESCE(stage_code, ?),
-                round_code = COALESCE(round_code, ?),
+                stage_code = CASE WHEN stage_code IS NULL OR stage_code = 'UNKNOWN' THEN COALESCE(?, stage_code) ELSE stage_code END,
+                round_code = CASE WHEN round_code IS NULL OR round_code = 'UNKNOWN' THEN COALESCE(?, round_code) ELSE round_code END,
                 group_code = COALESCE(group_code, ?),
                 status = ?,
                 source_status = COALESCE(?, source_status),

@@ -9,6 +9,7 @@ if str(RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(RUNTIME_DIR))
 
 from import_current_event_official_results import (
+    ensure_official_tie_sides,
     official_match_score,
     parse_rubber,
     upsert_official_individual_match,
@@ -256,6 +257,41 @@ class ImportCurrentEventOfficialResultsTests(unittest.TestCase):
         self.assertIsNone(resolved["CHAN Baldwin"])
         self.assertEqual(resolved["Mattias KARLSSON"], 3001)
         self.assertIsNone(resolved["Anton KALLBERG"])
+
+    def test_ensure_official_tie_sides_backfills_missing_and_null_placeholder_sides(self):
+        self.conn.executescript(
+            """
+            CREATE TABLE current_event_team_tie_sides (
+                current_team_tie_side_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                current_team_tie_id INTEGER NOT NULL,
+                side_no INTEGER NOT NULL,
+                team_code TEXT,
+                team_name TEXT,
+                seed INTEGER,
+                qualifier INTEGER,
+                is_winner INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO current_event_team_ties (current_team_tie_id, event_id, sub_event_type_code)
+            VALUES (10, 3378, 'XT'), (11, 3378, 'XT');
+            INSERT INTO current_event_team_tie_sides (current_team_tie_id, side_no, team_code, team_name)
+            VALUES (11, 1, NULL, 'TBD'), (11, 2, 'TBD', 'TBD');
+            """
+        )
+        cur = self.conn.cursor()
+
+        # Case 1: no sides rows yet -> inserts both sides in official order
+        self.assertEqual(("GBR", "ROU"), ensure_official_tie_sides(cur, 10, "GBR", "ROU"))
+        rows_10 = cur.execute(
+            "SELECT side_no, team_code, team_name FROM current_event_team_tie_sides WHERE current_team_tie_id = 10 ORDER BY side_no"
+        ).fetchall()
+        self.assertEqual([(1, "GBR", "GBR"), (2, "ROU", "ROU")], [tuple(r) for r in rows_10])
+
+        # Case 2: placeholder NULL/TBD sides -> backfills in place
+        self.assertEqual(("IND", "SWE"), ensure_official_tie_sides(cur, 11, "IND", "SWE"))
+        rows_11 = cur.execute(
+            "SELECT side_no, team_code, team_name FROM current_event_team_tie_sides WHERE current_team_tie_id = 11 ORDER BY side_no"
+        ).fetchall()
+        self.assertEqual([(1, "IND", "IND"), (2, "SWE", "SWE")], [tuple(r) for r in rows_11])
 
 
 if __name__ == "__main__":

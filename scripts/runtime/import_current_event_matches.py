@@ -89,6 +89,8 @@ def resolve_stage_label(round_info: shared.RoundInfo) -> str | None:
         return "Preliminary"
     if round_info.stage_code == "MAIN_DRAW":
         return "Main Draw"
+    if round_info.stage_code == "POSITION_DRAW":
+        return "Position Draw"
     if round_info.stage_code == "UNKNOWN":
         return None
     return round_info.stage_code

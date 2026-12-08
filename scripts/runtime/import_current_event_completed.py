@@ -134,6 +134,12 @@ def normalize_round_from_category(category: str) -> tuple[str | None, str | None
         return "PRELIMINARY", f"R{int(qualifying_match.group(1))}"
     if "preliminary round" in raw:
         return "PRELIMINARY", "R1"
+    placement = shared.parse_placement_range(category)
+    if placement is not None:
+        low, high = placement
+        if (low, high) == (3, 4):
+            return "MAIN_DRAW", "BR"
+        return "POSITION_DRAW", f"P{low}_{high}"
     mapping = {
         "round of 256": ("MAIN_DRAW", "R256"),
         "round of 128": ("MAIN_DRAW", "R128"),

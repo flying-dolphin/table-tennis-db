@@ -46,11 +46,35 @@ class WttImportSharedTests(unittest.TestCase):
             "QFNL": ("MAIN_DRAW", "QF"),
             "SFNL": ("MAIN_DRAW", "SF"),
             "FNL-": ("MAIN_DRAW", "F"),
+            "34--": ("MAIN_DRAW", "BR"),
+            "BR": ("MAIN_DRAW", "BR"),
         }
         for raw, (stage, round_code) in cases.items():
             info = shared.normalize_round(raw)
             self.assertEqual(stage, info.stage_code, raw)
             self.assertEqual(round_code, info.round_code, raw)
+
+    def test_normalize_round_maps_placement_codes(self):
+        cases = {
+            "58--": ("POSITION_DRAW", "P5_8"),
+            "56--": ("POSITION_DRAW", "P5_6"),
+            "78--": ("POSITION_DRAW", "P7_8"),
+            "912-": ("POSITION_DRAW", "P9_12"),
+            "910-": ("POSITION_DRAW", "P9_10"),
+            "1112": ("POSITION_DRAW", "P11_12"),
+            "1316": ("POSITION_DRAW", "P13_16"),
+            "1314": ("POSITION_DRAW", "P13_14"),
+            "1516": ("POSITION_DRAW", "P15_16"),
+            "916-": ("POSITION_DRAW", "P9_16"),
+            "1732": ("POSITION_DRAW", "P17_32"),
+        }
+        for raw, (stage, round_code) in cases.items():
+            info = shared.normalize_round(raw)
+            self.assertEqual(stage, info.stage_code, raw)
+            self.assertEqual(round_code, info.round_code, raw)
+        # Ensure plain numeric knockout sizes are not misclassified as placements.
+        for non_placement in ("16", "32", "64", "128"):
+            self.assertIsNone(shared.parse_placement_range(non_placement), non_placement)
 
     def test_normalize_round_maps_all_qualifying_rounds(self):
         for n in (1, 2, 3):

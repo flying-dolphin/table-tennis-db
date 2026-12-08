@@ -480,6 +480,13 @@ def ensure_official_team_tie(
 ) -> sqlite3.Row:
     group_code = parse_group_code(category)
     stage_code, round_code = normalize_round_from_category(category)
+    if (stage_code is None or round_code is None) and external_match_code:
+        phase = shared.extract_wtt_phase_from_match_code(external_match_code)
+        if phase:
+            code_info = shared.normalize_round(phase)
+            if code_info.stage_code != "UNKNOWN":
+                stage_code = stage_code or code_info.stage_code
+                round_code = round_code or code_info.round_code
     existing = find_team_tie(
         cursor,
         event_id=event_id,
@@ -498,8 +505,8 @@ def ensure_official_team_tie(
         cursor.execute(
             """
             UPDATE current_event_team_ties
-            SET stage_code = COALESCE(stage_code, ?),
-                round_code = COALESCE(round_code, ?),
+            SET stage_code = CASE WHEN stage_code IS NULL OR stage_code = 'UNKNOWN' THEN COALESCE(?, stage_code) ELSE stage_code END,
+                round_code = CASE WHEN round_code IS NULL OR round_code = 'UNKNOWN' THEN COALESCE(?, round_code) ELSE round_code END,
                 group_code = COALESCE(group_code, ?),
                 scheduled_local_at = COALESCE(scheduled_local_at, ?),
                 external_match_code = COALESCE(external_match_code, ?),
@@ -568,6 +575,55 @@ def ensure_official_team_tie(
         "SELECT * FROM current_event_team_ties WHERE current_team_tie_id = ?",
         (current_team_tie_id,),
     ).fetchone()
+
+
+def ensure_official_tie_sides(
+    cursor: sqlite3.Cursor,
+    current_team_tie_id: int,
+    team1: str,
+    team2: str,
+) -> tuple[str, str]:
+    side_a, side_b = side_team_codes(cursor, current_team_tie_id)
+    valid_a = side_a if side_a and side_a.upper() != "TBD" else None
+    valid_b = side_b if side_b and side_b.upper() != "TBD" else None
+    if valid_a and valid_b:
+        return valid_a, valid_b
+
+    if valid_a == team2 or valid_b == team1:
+        resolved_a, resolved_b = team2, team1
+    else:
+        resolved_a = valid_a or team1
+        resolved_b = valid_b or (team2 if resolved_a == team1 else team1)
+
+    for side_no, code in ((1, resolved_a), (2, resolved_b)):
+        existing_side = cursor.execute(
+            """
+            SELECT current_team_tie_side_id
+            FROM current_event_team_tie_sides
+            WHERE current_team_tie_id = ? AND side_no = ?
+            """,
+            (current_team_tie_id, side_no),
+        ).fetchone()
+        if existing_side:
+            cursor.execute(
+                """
+                UPDATE current_event_team_tie_sides
+                SET team_code = ?,
+                    team_name = CASE WHEN team_name IS NULL OR UPPER(team_name) = 'TBD' THEN ? ELSE team_name END
+                WHERE current_team_tie_side_id = ?
+                """,
+                (code, code, int(existing_side[0])),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO current_event_team_tie_sides (
+                    current_team_tie_id, side_no, team_code, team_name, seed, qualifier, is_winner
+                ) VALUES (?, ?, ?, ?, NULL, NULL, 0)
+                """,
+                (current_team_tie_id, side_no, code, code),
+            )
+    return resolved_a, resolved_b
 
 
 def main() -> int:
@@ -653,7 +709,9 @@ def main() -> int:
             if not tie_row:
                 continue
 
-            side_a_team_code, side_b_team_code = side_team_codes(cursor, int(tie_row["current_team_tie_id"]))
+            side_a_team_code, side_b_team_code = ensure_official_tie_sides(
+                cursor, int(tie_row["current_team_tie_id"]), team1, team2
+            )
             team1_is_side_a = side_a_team_code == team1 and side_b_team_code == team2
             match_score, winner_side = build_score_a_perspective(raw_score, None, None, team1_is_side_a)
             if winner_side == "A":

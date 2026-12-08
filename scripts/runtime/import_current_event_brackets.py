@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import wtt_import_shared as shared
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "db" / "ittf.db"
 DEFAULT_LIVE_EVENT_DATA_DIR = PROJECT_ROOT / "data" / "live_event_data"
@@ -63,6 +65,10 @@ def normalize_round(raw_code: str | None) -> tuple[str | None, str | None, int |
     mapping = {
         "FNL-": ("MAIN_DRAW", "F", 80),
         "FNL": ("MAIN_DRAW", "F", 80),
+        "34--": ("MAIN_DRAW", "BR", 75),
+        "34": ("MAIN_DRAW", "BR", 75),
+        "BR": ("MAIN_DRAW", "BR", 75),
+        "BRONZE": ("MAIN_DRAW", "BR", 75),
         "SFNL": ("MAIN_DRAW", "SF", 60),
         "QFNL": ("MAIN_DRAW", "QF", 50),
         "8FNL": ("MAIN_DRAW", "R16", 40),
@@ -70,6 +76,8 @@ def normalize_round(raw_code: str | None) -> tuple[str | None, str | None, int |
         "R32": ("MAIN_DRAW", "R32", 30),
         "R64-": ("MAIN_DRAW", "R64", 20),
         "R64": ("MAIN_DRAW", "R64", 20),
+        "R128-": ("MAIN_DRAW", "R128", 10),
+        "R128": ("MAIN_DRAW", "R128", 10),
         "RND1": ("PRELIMINARY", "R1", 10),
         "RND2": ("PRELIMINARY", "RND2", 20),
         "RND3": ("PRELIMINARY", "RND3", 30),
@@ -78,6 +86,12 @@ def normalize_round(raw_code: str | None) -> tuple[str | None, str | None, int |
         return mapping[raw]
     if raw.startswith("GP") and raw[2:].isdigit():
         return ("MAIN_STAGE1", raw, 100 + int(raw[2:]))
+    placement = shared.parse_placement_range(raw)
+    if placement is not None:
+        low, high = placement
+        if (low, high) == (3, 4):
+            return ("MAIN_DRAW", "BR", 75)
+        return ("POSITION_DRAW", f"P{low}_{high}", 100 - (high - low))
     return (None, raw or None, None)
 
 

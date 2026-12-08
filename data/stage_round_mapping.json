@@ -70,6 +70,15 @@
     {"code": "SF",     "name": "Semifinal",      "name_zh": "半决赛",       "kind": "knockout",      "sort_order": 70},
     {"code": "F",      "name": "Final",          "name_zh": "决赛",         "kind": "knockout",      "sort_order": 80},
     {"code": "BR",     "name": "Bronze Match",   "name_zh": "铜牌赛",       "kind": "knockout",      "sort_order": 81},
+    {"code": "P5_8",   "name": "Pos. 5-8",       "name_zh": "第5-8名排位赛",   "kind": "position",      "sort_order": 82},
+    {"code": "P5_6",   "name": "Pos. 5-6",       "name_zh": "第5-6名排位赛",   "kind": "position",      "sort_order": 83},
+    {"code": "P7_8",   "name": "Pos. 7-8",       "name_zh": "第7-8名排位赛",   "kind": "position",      "sort_order": 84},
+    {"code": "P9_12",  "name": "Pos. 9-12",      "name_zh": "第9-12名排位赛",  "kind": "position",      "sort_order": 85},
+    {"code": "P9_10",  "name": "Pos. 9-10",      "name_zh": "第9-10名排位赛",  "kind": "position",      "sort_order": 86},
+    {"code": "P11_12", "name": "Pos. 11-12",     "name_zh": "第11-12名排位赛", "kind": "position",      "sort_order": 87},
+    {"code": "P13_16", "name": "Pos. 13-16",     "name_zh": "第13-16名排位赛", "kind": "position",      "sort_order": 88},
+    {"code": "P13_14", "name": "Pos. 13-14",     "name_zh": "第13-14名排位赛", "kind": "position",      "sort_order": 89},
+    {"code": "P15_16", "name": "Pos. 15-16",     "name_zh": "第15-16名排位赛", "kind": "position",      "sort_order": 90},
     {"code": "UNKNOWN","name": "Unknown",        "name_zh": "未知",         "kind": "unknown",       "sort_order": 999}
   ],
   "stage_aliases": {

@@ -117,6 +117,73 @@ class RoundInfo:
     group_code: str | None
 
 
+VALID_PLACEMENT_SPANS = frozenset({1, 3, 7, 15})
+
+
+def parse_placement_range(raw: str | None) -> tuple[int, int] | None:
+    """Parse WTT placement/bronze round tokens into (low, high) rank bounds.
+
+    Examples:
+      - '34--' / '34' / 'BR' / 'Bronze' / '3rd & 4th Place' -> (3, 4)
+      - '58--' / 'P5_8' / 'POSITIONS 5 To 8' / '5-8 Pos'    -> (5, 8)
+      - '56--' / '5TH & 6TH PLACE'                          -> (5, 6)
+      - '912-' / 'POSITIONS 9 To 12'                        -> (9, 12)
+      - '1516' / '15TH & 16TH PLACE'                        -> (15, 16)
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None
+    upper = text.upper()
+
+    if upper in {"BR", "BRONZE", "BRONZE MEDAL", "BRONZE MATCH"}:
+        return (3, 4)
+
+    canonical = re.fullmatch(r"P(\d{1,2})_(\d{1,2})", upper)
+    if canonical:
+        low, high = int(canonical.group(1)), int(canonical.group(2))
+        if (low, high) == (3, 4) or (low >= 5 and low < high and (high - low) in VALID_PLACEMENT_SPANS):
+            return (low, high)
+        return None
+
+    compact = upper.rstrip("-")
+    if compact.isdigit() and len(compact) in {2, 3, 4}:
+        if len(compact) == 2:
+            low, high = int(compact[0]), int(compact[1])
+        elif len(compact) == 3:
+            low, high = int(compact[0]), int(compact[1:])
+        else:
+            low, high = int(compact[:2]), int(compact[2:])
+        if (low, high) == (3, 4) or (low >= 5 and low < high and (high - low) in VALID_PLACEMENT_SPANS):
+            return (low, high)
+        return None
+
+    if re.search(r"\bBRONZE\b", upper):
+        return (3, 4)
+
+    text_patterns = (
+        r"\bPOSITIONS?\s+(\d{1,2})\s*(?:TO|-|–|&)\s*(\d{1,2})\b",
+        r"\bPOS\.?\s*(\d{1,2})\s*(?:TO|-|–|&)\s*(\d{1,2})\b",
+        r"\b(\d{1,2})\s*(?:TO|-|–)\s*(\d{1,2})\s*POS\.?\b",
+        r"\b(\d{1,2})(?:ST|ND|RD|TH)\s*(?:&|AND|-|–|TO|/)\s*(\d{1,2})(?:ST|ND|RD|TH)\s*(?:PLACE|POS(?:ITION)?)?\b",
+        r"\b(\d{1,2})\s*(?:&|-|–)\s*(\d{1,2})\s*PLACE\b",
+    )
+    for pattern in text_patterns:
+        match = re.search(pattern, upper)
+        if not match:
+            continue
+        low, high = int(match.group(1)), int(match.group(2))
+        if (low, high) == (3, 4) or (low >= 5 and low < high and (high - low) in VALID_PLACEMENT_SPANS):
+            return (low, high)
+
+    return None
+
+
+def extract_wtt_phase_from_match_code(match_code: str | None) -> str | None:
+    code = normalize_external_match_code(match_code).upper()
+    match = re.search(r"([A-Z0-9-]{4})\d{8}$", code)
+    return match.group(1) if match else None
+
+
 def normalize_round(raw_round: str | None) -> RoundInfo:
     raw = (raw_round or "").strip().upper()
     if raw.startswith("GP") and len(raw) >= 4 and raw[2:4].isdigit():
@@ -144,9 +211,19 @@ def normalize_round(raw_round: str | None) -> RoundInfo:
         "SFNL": "SF",
         "FNL-": "F",
         "FNL": "F",
+        "BR": "BR",
+        "34--": "BR",
+        "34": "BR",
     }
     if raw in direct:
         return RoundInfo("MAIN_DRAW", direct[raw], None)
+
+    placement = parse_placement_range(raw)
+    if placement is not None:
+        low, high = placement
+        if (low, high) == (3, 4):
+            return RoundInfo("MAIN_DRAW", "BR", None)
+        return RoundInfo("POSITION_DRAW", f"P{low}_{high}", None)
 
     return RoundInfo("UNKNOWN", "UNKNOWN", None)
 
