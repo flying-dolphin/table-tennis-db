@@ -490,6 +490,7 @@ function EventsPageContent() {
                {events.map((event) => {
                    const category = getEventCategory(event);
                    const isOngoing = event.displayStatus === "in_progress";
+                   const isUpcoming = event.displayStatus === "upcoming";
 
                   return (
                     <DenseLink
@@ -524,6 +525,10 @@ function EventsPageContent() {
                         {isOngoing ? (
                           <div className="flex flex-col items-end">
                             <span className="text-body-lg font-bold text-state-success-text">进行中</span>
+                          </div>
+                        ) : isUpcoming ? (
+                          <div className="flex flex-col items-end">
+                            <span className="text-body-lg font-bold text-brand-strong">未开始</span>
                           </div>
                         ) : (
                           <div className="flex flex-col items-end">
