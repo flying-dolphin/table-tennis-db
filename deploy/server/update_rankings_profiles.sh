@@ -215,6 +215,7 @@ publish_runtime() {
     copy_file_to_staging "scripts/db/import_rankings.py" "${staging_dir}/scripts/db/import_rankings.py"
     copy_file_to_staging "scripts/db/update_inactive_player_ages.py" "${staging_dir}/scripts/db/update_inactive_player_ages.py"
     copy_file_to_staging "scripts/lib/career_best.py" "${staging_dir}/scripts/lib/career_best.py"
+    copy_file_to_staging "scripts/data/translation_dict_v2.json" "${staging_dir}/scripts/data/translation_dict_v2.json"
 
     tar -czf "$archive_path" -C "$staging_dir" .
 
