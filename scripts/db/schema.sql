@@ -367,23 +367,32 @@ CREATE INDEX IF NOT EXISTS idx_ranking_entries_player ON ranking_entries(player_
 CREATE INDEX IF NOT EXISTS idx_ranking_entries_rank ON ranking_entries(rank);
 
 CREATE TABLE IF NOT EXISTS points_breakdown (
-    breakdown_id    INTEGER PRIMARY KEY AUTOINCREMENT,
-    snapshot_id     INTEGER NOT NULL,
-    player_id       INTEGER NOT NULL,
-    event_name      TEXT NOT NULL,
-    event_name_zh   TEXT,
-    event_type_code TEXT,
+    breakdown_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_id      INTEGER NOT NULL,
+    player_id        INTEGER NOT NULL,
+    event_id         INTEGER,                  -- 可空：关联 events.event_id
+    event_name       TEXT NOT NULL,
+    event_name_zh    TEXT,
+    event_type_code  TEXT,
     category_name_zh TEXT,
-    position        TEXT,
-    position_zh     TEXT,
-    points          INTEGER NOT NULL,
-    expires_on      TEXT,
+    position         TEXT,
+    position_zh      TEXT,
+    points           INTEGER NOT NULL,
+    expires_on       TEXT,
+    sort_order       INTEGER NOT NULL DEFAULT 0,
+    is_counting      INTEGER NOT NULL DEFAULT 1, -- 1=有效计入总分，0=未计入总分
+    exclusion_reason TEXT,                       -- over_limit_8 / continental_limit / youth_limit / other
     FOREIGN KEY (snapshot_id) REFERENCES ranking_snapshots(snapshot_id),
-    FOREIGN KEY (player_id) REFERENCES players(player_id)
+    FOREIGN KEY (player_id) REFERENCES players(player_id),
+    FOREIGN KEY (event_id) REFERENCES events(event_id),
+    CHECK (is_counting IN (0, 1))
 );
 
 CREATE INDEX IF NOT EXISTS idx_points_breakdown_player ON points_breakdown(player_id);
 CREATE INDEX IF NOT EXISTS idx_points_breakdown_snapshot ON points_breakdown(snapshot_id);
+CREATE INDEX IF NOT EXISTS idx_points_breakdown_snapshot_player
+    ON points_breakdown(snapshot_id, player_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_points_breakdown_event ON points_breakdown(event_id);
 
 -- ============================================================================
 -- 辅助表

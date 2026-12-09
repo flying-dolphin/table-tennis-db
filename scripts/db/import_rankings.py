@@ -18,6 +18,7 @@ if sys.platform == 'win32':
     import io
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import config
     PROJECT_ROOT = config.PROJECT_ROOT
@@ -25,6 +26,35 @@ try:
 except ImportError:
     PROJECT_ROOT = Path(__file__).parent.parent.parent
     DB_PATH = PROJECT_ROOT / "scripts" / "db" / "ittf.db"
+
+from _points_breakdown import (
+    EventMatcher,
+    classify_counting_breakdowns,
+    resolve_category_name_zh,
+    resolve_position_zh,
+)
+from upgrade_schema_points_breakdown import migrate as migrate_points_breakdown_schema
+
+
+def _load_dict_event_map() -> dict[str, str]:
+    dict_path = PROJECT_ROOT / "scripts" / "data" / "translation_dict_v2.json"
+    if not dict_path.exists():
+        return {}
+    try:
+        payload = json.loads(dict_path.read_text(encoding="utf-8"))
+        entries = payload.get("entries") if isinstance(payload, dict) else {}
+        if not isinstance(entries, dict):
+            return {}
+        out: dict[str, str] = {}
+        for key, entry in entries.items():
+            if isinstance(entry, dict) and "events" in (entry.get("categories") or []):
+                orig = entry.get("original") or key
+                zh = entry.get("translated")
+                if orig and zh:
+                    out[str(orig)] = str(zh)
+        return out
+    except Exception:
+        return {}
 
 
 def normalize_expires_date(date_str: str) -> str:
@@ -117,6 +147,7 @@ def import_rankings(db_path: str, rankings_dir: str, target_file: str | None = N
         'snapshots': 0,
         'entries': 0,
         'breakdowns': 0,
+        'breakdown_counting_mismatches': [],
         'career_best_updates': 0,
         'replaced_snapshots': 0,
         'unmatched_players': [],
@@ -130,7 +161,11 @@ def import_rankings(db_path: str, rankings_dir: str, target_file: str | None = N
 
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA foreign_keys = ON")
+    if not dry:
+        migrate_points_breakdown_schema(conn)
     cursor = conn.cursor()
+
+    event_matcher = EventMatcher(conn, _load_dict_event_map())
 
     cursor.execute("SELECT player_id FROM players")
     valid_player_ids = {int(row[0]) for row in cursor.fetchall()}
@@ -283,30 +318,57 @@ def import_rankings(db_path: str, rankings_dir: str, target_file: str | None = N
                 continue
 
             # 插入 points_breakdown
-            for pb in r.get('points_breakdown', []):
+            breakdowns = r.get('points_breakdown', []) or []
+            classified, matches_total = classify_counting_breakdowns(breakdowns, total_points=points)
+            if not matches_total:
+                calc_pts = sum(int(breakdowns[i].get('points') or 0) for i, (c, _) in enumerate(classified) if c == 1)
+                result['breakdown_counting_mismatches'].append({
+                    'rank': rank,
+                    'name': name,
+                    'player_id': player_id,
+                    'actual_points': points,
+                    'calculated_points': calc_pts,
+                })
+
+            for idx, pb in enumerate(breakdowns, start=1):
                 expires_on = normalize_expires_date(pb.get('expires_on'))
                 # 优先使用中文版到期日（已经是 ISO 格式）
                 if pb.get('expires_on_zh'):
                     expires_on = pb['expires_on_zh']
 
+                is_counting, exclusion_reason = classified[idx - 1]
+                event_name = pb.get('event', '')
+                event_id, event_name_zh = event_matcher.resolve(
+                    event_name,
+                    existing_event_id=pb.get('event_id'),
+                    existing_event_name_zh=pb.get('event_zh'),
+                )
+                category_name_zh = resolve_category_name_zh(pb.get('category'), pb.get('category_zh'))
+                position_zh = resolve_position_zh(pb.get('position'), pb.get('position_zh'))
+
                 try:
                     cursor.execute("""
                         INSERT INTO points_breakdown
-                        (snapshot_id, player_id, event_name, event_name_zh,
+                        (snapshot_id, player_id, event_id, event_name, event_name_zh,
                          event_type_code, category_name_zh,
-                         position, position_zh, points, expires_on)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         position, position_zh, points, expires_on,
+                         sort_order, is_counting, exclusion_reason)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         snapshot_id,
                         player_id,
-                        pb.get('event', ''),
-                        pb.get('event_zh'),
+                        event_id,
+                        event_name,
+                        event_name_zh,
                         pb.get('category'),
-                        pb.get('category_zh'),
+                        category_name_zh,
                         pb.get('position'),
-                        pb.get('position_zh'),
+                        position_zh,
                         pb.get('points', 0),
                         expires_on,
+                        idx,
+                        is_counting,
+                        exclusion_reason,
                     ))
                     bd_count += 1
                 except sqlite3.Error as e:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -58,6 +59,33 @@ def _translate_name(name: str | None, translator: Translator) -> str | None:
     return original
 
 
+_SPONSOR_SUFFIX_RE = re.compile(r"\s+(?:presented|powered)\s+by\s+.*$", re.IGNORECASE)
+
+
+def _translate_event(value: str | None, translator: Translator) -> str | None:
+    """翻译赛事名称：先精确查词典，未命中则去除赞助商后缀与规范化标点后再查。"""
+    if not value:
+        return value
+    original = value
+    translated = translator.translate(original, "events")
+    if translated != original:
+        return translated
+
+    normalized = (
+        original.replace("’", "'")
+        .replace("‘", "'")
+        .replace("–", "-")
+        .replace("—", "-")
+    )
+    stripped = _SPONSOR_SUFFIX_RE.sub("", normalized).strip()
+    candidates = [c for c in (normalized, stripped) if c and c != original]
+    for candidate in candidates:
+        translated = translator.translate(candidate, "events")
+        if translated != candidate:
+            return translated
+    return original
+
+
 def _translate_position(value: str | None, translator: Translator) -> str | None:
     """翻译position字段，处理带有 -n% 后缀的情况"""
     if not value:
@@ -99,6 +127,7 @@ def translate_rankings(data: dict, translator: Translator, output_file: str) -> 
         "name": [],
         "country": [],
         "location": [],
+        "event": [],
         "category": [],
         "expires_on": [],
         "position": [],
@@ -130,6 +159,14 @@ def translate_rankings(data: dict, translator: Translator, output_file: str) -> 
                 missing["location"].append(original)
 
         for pb in record.get("points_breakdown", []):
+            if "event" in pb:
+                original = pb["event"]
+                translated = _translate_event(original, translator)
+                if translated != original:
+                    pb[_translated_field_name("event")] = translated
+                else:
+                    missing["event"].append(original)
+
             if "category" in pb:
                 original = pb["category"]
                 translated = translator.translate(original, "terms_others")

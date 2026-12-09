@@ -1,8 +1,8 @@
 {
   "metadata": {
     "version": "2.0",
-    "updated_at": "2026-11-24T17:00:00.000000",
-    "total_entries": 5155
+    "updated_at": "2026-12-09T12:49:27.622994",
+    "total_entries": 5174
   },
   "entries": {
     "ma long": {
@@ -67075,6 +67075,253 @@
         "events": "event_name"
       },
       "updated_at": "2026-11-24T16:05:53.396274"
+    },
+    "cg": {
+      "original": "CG",
+      "translated": "洲际运动会",
+      "categories": [
+        "terms"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "terms": "none"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "yog": {
+      "original": "YOG",
+      "translated": "青年奥运会",
+      "categories": [
+        "terms"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "terms": "none"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "g3l": {
+      "original": "G3L",
+      "translated": "小组第三",
+      "categories": [
+        "position"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "terms": "none"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "g4l": {
+      "original": "G4L",
+      "translated": "小组第四",
+      "categories": [
+        "position"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "terms": "none"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "gr3": {
+      "original": "GR3",
+      "translated": "小组第3名",
+      "categories": [
+        "position"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "terms": "none"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-attu asian team championships tashkent 2026": {
+      "original": "ITTF-ATTU Asian Team Championships Tashkent 2026",
+      "translated": "2026年塔什干国际乒联-亚乒联亚洲团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-africa championships tangier 2026": {
+      "original": "ITTF-Africa Championships Tangier 2026",
+      "translated": "2026年丹吉尔国际乒联非洲锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "china youth smash 2026": {
+      "original": "China Youth Smash 2026",
+      "translated": "2026年中国青少年大满贯赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-africa team championships tangier 2026": {
+      "original": "ITTF-Africa Team Championships Tangier 2026",
+      "translated": "2026年丹吉尔国际乒联非洲团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-americas central american & caribbean team championships santo domingo 2026": {
+      "original": "ITTF-Americas Central American & Caribbean Team Championships Santo Domingo 2026",
+      "translated": "2026年圣多明各国际乒联美洲中美洲及加勒比团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-americas team championships lima 2026": {
+      "original": "ITTF-Americas Team Championships Lima 2026",
+      "translated": "2026年利马国际乒联美洲团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-africa southern africa regional team championships harare 2026": {
+      "original": "ITTF-Africa Southern Africa Regional Team Championships Harare 2026",
+      "translated": "2026年哈拉雷国际乒联非洲南部地区团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-americas south american team championships santiago 2026": {
+      "original": "ITTF-Americas South American Team Championships Santiago 2026",
+      "translated": "2026年圣地亚哥国际乒联美洲南美团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-africa north regional team championships benghazi 2026": {
+      "original": "ITTF-Africa North Regional Team Championships Benghazi 2026",
+      "translated": "2026年班加西国际乒联非洲北部地区团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf oceania team championships ballarat 2026": {
+      "original": "ITTF Oceania Team Championships Ballarat 2026",
+      "translated": "2026年巴拉瑞特国际乒联大洋洲团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf oceania regional championships ballarat 2026": {
+      "original": "ITTF Oceania Regional Championships Ballarat 2026",
+      "translated": "2026年巴拉瑞特国际乒联大洋洲地区锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "wtt youth contender tbilisi 2026": {
+      "original": "WTT Youth Contender Tbilisi 2026",
+      "translated": "2026年WTT青少年挑战赛第比利斯站",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-africa west regional team championships conakry 2026": {
+      "original": "ITTF-Africa West Regional Team Championships Conakry 2026",
+      "translated": "2026年科纳克里国际乒联非洲西部地区团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
+    },
+    "ittf-africa central regional team championships kinshasa 2026": {
+      "original": "ITTF-Africa Central Regional Team Championships Kinshasa 2026",
+      "translated": "2026年金沙萨国际乒联非洲中部地区团体锦标赛",
+      "categories": [
+        "events"
+      ],
+      "source": "manual",
+      "review_status": "approved",
+      "validators": {
+        "events": "event_name"
+      },
+      "updated_at": "2026-12-09T12:49:27.622994"
     }
   }
 }

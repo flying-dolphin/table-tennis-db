@@ -194,6 +194,95 @@ def _map_breakdown_columns(headers: list[str]) -> dict[str, int]:
     return col_map
 
 
+_EVENT_ID_PATTERNS = (
+    re.compile(r"[?&](?:eventId|event_id|eid)=(\d+)", re.IGNORECASE),
+    re.compile(r"/events?/(\d+)(?:[/?#]|$)", re.IGNORECASE),
+)
+_NON_COUNTING_CLASS_RE = re.compile(
+    r"\b(?:not[-_]?count(?:ed|ing)?|non[-_]?count(?:ed|ing)?|uncounted|excluded|inactive|expired|muted|strike)\b",
+    re.IGNORECASE,
+)
+_COUNTING_CLASS_RE = re.compile(r"\b(?:count(?:ed|ing)|valid|active)\b", re.IGNORECASE)
+
+
+def _extract_event_id_from_url(url: str | None) -> int | None:
+    if not url:
+        return None
+    for pattern in _EVENT_ID_PATTERNS:
+        match = pattern.search(url)
+        if match:
+            try:
+                return int(match.group(1))
+            except ValueError:
+                return None
+    return None
+
+
+def _extract_event_link_and_id(cell: Any) -> tuple[int | None, str | None]:
+    if cell is None:
+        return None, None
+    event_id: int | None = None
+    event_url: str | None = None
+
+    for attr in ("data-event-id", "data-eventid", "data-eid"):
+        try:
+            raw = cell.get_attribute(attr)
+            if raw and str(raw).strip().isdigit():
+                event_id = int(str(raw).strip())
+                break
+        except Exception:
+            continue
+
+    try:
+        link = cell.locator("a[href]").first
+        if link.count() > 0:
+            href = (link.get_attribute("href") or "").strip()
+            if href:
+                event_url = href if href.startswith("http") else f"https://www.ittf.com{href}" if href.startswith("/") else href
+                if event_id is None:
+                    event_id = _extract_event_id_from_url(event_url)
+            if event_id is None:
+                for attr in ("data-event-id", "data-eventid", "data-eid"):
+                    raw = link.get_attribute(attr)
+                    if raw and str(raw).strip().isdigit():
+                        event_id = int(str(raw).strip())
+                        break
+    except Exception:
+        pass
+
+    return event_id, event_url
+
+
+def _extract_is_counting(row: Any, points_cell: Any | None = None) -> bool | None:
+    """Detect explicit counting / non-counting markers on a breakdown row if present in DOM."""
+    classes: list[str] = []
+    styles: list[str] = []
+
+    for node in (row, points_cell):
+        if node is None:
+            continue
+        try:
+            cls = node.get_attribute("class") or ""
+            if cls:
+                classes.append(cls)
+        except Exception:
+            pass
+        try:
+            style = node.get_attribute("style") or ""
+            if style:
+                styles.append(style)
+        except Exception:
+            pass
+
+    joined_classes = " ".join(classes)
+    joined_styles = " ".join(styles).lower()
+    if _NON_COUNTING_CLASS_RE.search(joined_classes) or "line-through" in joined_styles:
+        return False
+    if _COUNTING_CLASS_RE.search(joined_classes):
+        return True
+    return None
+
+
 def _parse_breakdown_row(row: Any, col_map: dict[str, int]) -> dict[str, Any] | None:
     cells = row.locator("td")
     if cells.count() < 2:
@@ -223,13 +312,28 @@ def _parse_breakdown_row(row: Any, col_map: dict[str, int]) -> dict[str, Any] | 
     points_text = re.sub(r"[,\s]", "", get_col("points"))
     points = int(points_text) if points_text.isdigit() else 0
 
-    return {
+    event_col_idx = col_map.get("event")
+    event_cell = cells.nth(event_col_idx) if event_col_idx is not None and event_col_idx < cells.count() else None
+    event_id, event_url = _extract_event_link_and_id(event_cell)
+
+    points_col_idx = col_map.get("points")
+    points_cell = cells.nth(points_col_idx) if points_col_idx is not None and points_col_idx < cells.count() else None
+    is_counting = _extract_is_counting(row, points_cell)
+
+    entry: dict[str, Any] = {
         "event": event,
         "category": category,
         "expires_on": get_col("expires_on"),
         "position": get_col("position"),
         "points": points,
     }
+    if event_id is not None:
+        entry["event_id"] = event_id
+    if event_url:
+        entry["event_url"] = event_url
+    if is_counting is not None:
+        entry["is_counting"] = is_counting
+    return entry
 
 
 def _find_details_row(row: Any) -> Any | None:

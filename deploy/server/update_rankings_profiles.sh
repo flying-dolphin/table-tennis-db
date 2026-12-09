@@ -208,6 +208,9 @@ publish_runtime() {
 
     echo "==> Staging runtime/import files"
     copy_file_to_staging "scripts/db/config.py" "${staging_dir}/scripts/db/config.py"
+    copy_file_to_staging "scripts/db/_points_breakdown.py" "${staging_dir}/scripts/db/_points_breakdown.py"
+    copy_file_to_staging "scripts/db/upgrade_schema_points_breakdown.py" "${staging_dir}/scripts/db/upgrade_schema_points_breakdown.py"
+    copy_file_to_staging "scripts/db/backfill_points_breakdown.py" "${staging_dir}/scripts/db/backfill_points_breakdown.py"
     copy_file_to_staging "scripts/db/import_players.py" "${staging_dir}/scripts/db/import_players.py"
     copy_file_to_staging "scripts/db/import_rankings.py" "${staging_dir}/scripts/db/import_rankings.py"
     copy_file_to_staging "scripts/db/update_inactive_player_ages.py" "${staging_dir}/scripts/db/update_inactive_player_ages.py"
@@ -417,6 +420,10 @@ try:
         "SELECT COUNT(*) FROM points_breakdown WHERE snapshot_id = ?",
         (snapshot_id,),
     ).fetchone()[0]
+    counting_breakdown_count = conn.execute(
+        "SELECT COUNT(*) FROM points_breakdown WHERE snapshot_id = ? AND is_counting = 1",
+        (snapshot_id,),
+    ).fetchone()[0]
     missing_players = sorted(
         player_id
         for player_id in expected_player_ids
@@ -432,6 +439,10 @@ if entry_count != expected_entries:
     errors.append(f"ranking_entries_mismatch={entry_count} expected={expected_entries}")
 if distinct_entry_count != len(expected_player_ids):
     errors.append(f"distinct_ranking_entries_mismatch={distinct_entry_count} expected={len(expected_player_ids)}")
+if breakdown_count <= 0:
+    errors.append(f"points_breakdown_empty={breakdown_count}")
+if counting_breakdown_count <= 0:
+    errors.append(f"points_breakdown_counting_empty={counting_breakdown_count}")
 if ranking_date and db_ranking_date != ranking_date:
     errors.append(f"ranking_date_mismatch={db_ranking_date} expected={ranking_date}")
 if missing_players:
@@ -446,6 +457,7 @@ print(f"  expected_entries: {expected_entries}")
 print(f"  ranking_entries: {entry_count}")
 print(f"  distinct_ranking_entries: {distinct_entry_count}")
 print(f"  points_breakdown: {breakdown_count}")
+print(f"  points_breakdown_counting: {counting_breakdown_count}")
 print(f"  missing_player_ids: {len(missing_players)}")
 
 if errors:

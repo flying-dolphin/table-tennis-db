@@ -1,10 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, ChevronRight, X } from "lucide-react";
 import { DenseLink } from "@/components/DenseLink";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { Flag } from "@/components/Flag";
+import PointsBreakdownSheet, {
+  prefetchPointsBreakdown,
+} from "@/components/rankings/PointsBreakdownSheet";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
@@ -41,6 +44,7 @@ type RankingsResponse = {
     category: string;
     sortBy: string;
     snapshot: {
+      snapshotId: number;
       rankingWeek: string;
       rankingDate: string;
     } | null;
@@ -57,18 +61,172 @@ const SORT_OPTIONS: { id: SortField; label: string }[] = [
   { id: "win_rate", label: "胜率" },
 ];
 
+type RankingPlayerRowProps = {
+  player: RankingPlayer;
+  sortBy: SortField;
+  compareMode: boolean;
+  isSelected: boolean;
+  onToggleSelect: (id: number) => void;
+  onOpenBreakdown: (player: RankingPlayer) => void;
+  onPrefetchBreakdown: (player: RankingPlayer) => void;
+};
+
+const RankingPlayerRow = React.memo(function RankingPlayerRow({
+  player,
+  sortBy,
+  compareMode,
+  isSelected,
+  onToggleSelect,
+  onOpenBreakdown,
+  onPrefetchBreakdown,
+}: RankingPlayerRowProps) {
+  return (
+    <div
+      className={cn(
+        "flex items-center border-b border-border-subtle px-0 py-3 transition-colors last:border-0",
+        isSelected ? "bg-brand-mist/15" : "hover:bg-surface-secondary"
+      )}
+    >
+      {compareMode && (
+        <label className="mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-brand-mist/70">
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={() => onToggleSelect(player.playerId)}
+            aria-label={`选择 ${player.nameZh || player.name} 进行对比`}
+            className="peer sr-only"
+          />
+          <span
+            className={cn(
+              "grid h-6 w-6 place-items-center rounded-full border-2 transition-colors",
+              isSelected
+                ? "border-brand-deep bg-brand-deep text-white shadow-sm"
+                : "border-border-strong bg-white/80 text-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] peer-focus-visible:border-brand-deep peer-focus-visible:ring-2 peer-focus-visible:ring-brand-deep peer-focus-visible:ring-offset-2"
+            )}
+          >
+            <Check size={13} strokeWidth={3} />
+          </span>
+        </label>
+      )}
+
+      <div className="mr-2 w-9 shrink-0 text-center">
+        <span className={getRankClass(player.rank)}>{player.rank}</span>
+      </div>
+
+      {compareMode ? (
+        <button
+          type="button"
+          onClick={() => onToggleSelect(player.playerId)}
+          className="flex flex-1 items-center overflow-hidden"
+        >
+          <PlayerAvatar player={player} size="sm" />
+          <div className="ml-3 flex-1 overflow-hidden">
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-body-lg font-bold text-text-primary leading-tight truncate">
+                {player.nameZh || player.name}
+              </h3>
+              {player.countryCode && (
+                <Flag code={player.countryCode} className="shrink-0 scale-90 origin-center" />
+              )}
+              <span className="shrink-0 text-micro font-medium text-text-tertiary bg-white/50 border border-white/50 px-1 py-0.5 rounded uppercase">
+                {player.countryCode}
+              </span>
+              {player.rankChange !== 0 && (
+                <span
+                  className={cn(
+                    "text-micro font-semibold tabular-nums",
+                    player.rankChange > 0 ? "text-state-success" : "text-state-danger"
+                  )}
+                >
+                  {player.rankChange > 0 ? "↑" : "↓"}
+                  {Math.abs(player.rankChange)}
+                </span>
+              )}
+            </div>
+          </div>
+        </button>
+      ) : (
+        <DenseLink href={`/players/${player.slug}`} className="flex flex-1 items-center overflow-hidden">
+          <PlayerAvatar player={player} size="sm" />
+          <div className="ml-3 flex-1 overflow-hidden">
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-body-lg font-bold text-text-primary leading-tight truncate">
+                {player.nameZh || player.name}
+              </h3>
+              {player.countryCode && (
+                <Flag code={player.countryCode} className="shrink-0 scale-90 origin-center" />
+              )}
+              <span className="shrink-0 text-micro font-medium text-text-tertiary bg-white/50 border border-white/50 px-1 py-0.5 rounded uppercase">
+                {player.countryCode}
+              </span>
+              {player.rankChange !== 0 && (
+                <span
+                  className={cn(
+                    "text-micro font-semibold tabular-nums",
+                    player.rankChange > 0 ? "text-state-success" : "text-state-danger"
+                  )}
+                >
+                  {player.rankChange > 0 ? "↑" : "↓"}
+                  {Math.abs(player.rankChange)}
+                </span>
+              )}
+            </div>
+          </div>
+        </DenseLink>
+      )}
+
+      <div className="min-w-[68px] shrink-0 text-right">
+        {sortBy === "points" && !compareMode ? (
+          <button
+            type="button"
+            onPointerEnter={() => onPrefetchBreakdown(player)}
+            onTouchStart={() => onPrefetchBreakdown(player)}
+            onClick={() => onOpenBreakdown(player)}
+            aria-label={`查看 ${player.nameZh || player.name} 积分明细`}
+            className="group -mr-1.5 inline-flex min-h-9 items-center justify-end gap-0.5 rounded-md px-1.5 py-1 transition-colors hover:bg-brand-mist/40 active:scale-95"
+          >
+            <span className="text-body-lg font-bold text-text-primary tabular-nums group-hover:text-brand-deep">
+              {player.points.toLocaleString()}
+            </span>
+            <ChevronRight
+              size={15}
+              strokeWidth={2.2}
+              className="text-text-tertiary transition-transform group-hover:translate-x-0.5 group-hover:text-brand-deep"
+            />
+          </button>
+        ) : (
+          <div className="flex flex-col items-end">
+            <span className="text-body-lg font-bold text-text-primary tabular-nums">
+              {sortBy === "win_rate"
+                ? `${player.winRate.toFixed(2)}%`
+                : player.points.toLocaleString()}
+            </span>
+            <span className="text-micro text-text-tertiary">
+              {sortBy === "win_rate" ? "胜率" : "积分"}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export default function RankingsPageClient() {
   const [players, setPlayers] = useState<RankingPlayer[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [rankingDate, setRankingDate] = useState<string | null>(null);
+  const [snapshotId, setSnapshotId] = useState<number | null>(null);
   const [sortBy, setSortBy] = useState<SortField>("points");
   const [compareMode, setCompareMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [breakdownPlayer, setBreakdownPlayer] = useState<RankingPlayer | null>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const isFetchingRef = useRef(false);
+  const snapshotIdRef = useRef<number | null>(null);
+  snapshotIdRef.current = snapshotId;
 
   const loadPlayers = useCallback(async (offset: number, nextSortBy: SortField, isInitial = false) => {
     if (isFetchingRef.current) return;
@@ -83,6 +241,7 @@ export default function RankingsPageClient() {
       const json = (await res.json()) as RankingsResponse;
       if (json.code === 0) {
         setRankingDate(json.data.snapshot?.rankingDate ?? null);
+        setSnapshotId(json.data.snapshot?.snapshotId ?? null);
         if (isInitial) {
           setPlayers(json.data.players);
         } else {
@@ -130,7 +289,7 @@ export default function RankingsPageClient() {
     return () => observer.disconnect();
   }, [hasMore, loading, loadingMore, loadPlayers, players.length, sortBy]);
 
-  const toggleSelect = (id: number) => {
+  const toggleSelect = useCallback((id: number) => {
     setSelectedIds((prev) => {
       if (prev.includes(id)) {
         return prev.filter((i) => i !== id);
@@ -140,7 +299,20 @@ export default function RankingsPageClient() {
       }
       return [...prev, id];
     });
-  };
+  }, []);
+
+  const handlePrefetchBreakdown = useCallback((player: RankingPlayer) => {
+    prefetchPointsBreakdown(player.slug, snapshotIdRef.current);
+  }, []);
+
+  const handleOpenBreakdown = useCallback((player: RankingPlayer) => {
+    prefetchPointsBreakdown(player.slug, snapshotIdRef.current);
+    setBreakdownPlayer(player);
+  }, []);
+
+  const handleCloseBreakdown = useCallback(() => {
+    setBreakdownPlayer(null);
+  }, []);
 
   const toggleCompareMode = () => {
     setCompareMode((prev) => {
@@ -235,116 +407,16 @@ export default function RankingsPageClient() {
           ) : (
             <div>
               {players.map((player) => (
-                <div
+                <RankingPlayerRow
                   key={player.playerId}
-                  className={cn(
-                    "flex items-center border-b border-border-subtle px-0 py-3 transition-colors last:border-0",
-                    selectedIds.includes(player.playerId) ? "bg-brand-mist/15" : "hover:bg-surface-secondary"
-                  )}
-                >
-                  {compareMode && (
-                    <label className="mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-brand-mist/70">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(player.playerId)}
-                        onChange={() => toggleSelect(player.playerId)}
-                        aria-label={`选择 ${player.nameZh || player.name} 进行对比`}
-                        className="peer sr-only"
-                      />
-                      <span
-                        className={cn(
-                          "grid h-6 w-6 place-items-center rounded-full border-2 transition-colors",
-                          selectedIds.includes(player.playerId)
-                            ? "border-brand-deep bg-brand-deep text-white shadow-sm"
-                            : "border-border-strong bg-white/80 text-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] peer-focus-visible:border-brand-deep peer-focus-visible:ring-2 peer-focus-visible:ring-brand-deep peer-focus-visible:ring-offset-2"
-                        )}
-                      >
-                        <Check size={13} strokeWidth={3} />
-                      </span>
-                    </label>
-                  )}
-
-                  <div className="mr-2 w-9 shrink-0 text-center">
-                    <span className={getRankClass(player.rank)}>
-                      {player.rank}
-                    </span>
-                  </div>
-
-                  {compareMode ? (
-                    <button
-                      type="button"
-                      onClick={() => toggleSelect(player.playerId)}
-                      className="flex flex-1 items-center overflow-hidden"
-                    >
-                      <PlayerAvatar player={player} size="sm" />
-                      <div className="ml-3 flex-1 overflow-hidden">
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="text-body-lg font-bold text-text-primary leading-tight truncate">
-                            {player.nameZh || player.name}
-                          </h3>
-                          {player.countryCode && (
-                            <Flag code={player.countryCode} className="shrink-0 scale-90 origin-center" />
-                          )}
-                          <span className="shrink-0 text-micro font-medium text-text-tertiary bg-white/50 border border-white/50 px-1 py-0.5 rounded uppercase">
-                            {player.countryCode}
-                          </span>
-                          {player.rankChange !== 0 && (
-                            <span
-                              className={cn(
-                                "text-micro font-semibold tabular-nums",
-                                player.rankChange > 0 ? "text-state-success" : "text-state-danger"
-                              )}
-                            >
-                              {player.rankChange > 0 ? "↑" : "↓"}
-                              {Math.abs(player.rankChange)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  ) : (
-                    <DenseLink href={`/players/${player.slug}`} className="flex flex-1 items-center overflow-hidden">
-                      <PlayerAvatar player={player} size="sm" />
-                      <div className="ml-3 flex-1 overflow-hidden">
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="text-body-lg font-bold text-text-primary leading-tight truncate">
-                            {player.nameZh || player.name}
-                          </h3>
-                          {player.countryCode && (
-                            <Flag code={player.countryCode} className="shrink-0 scale-90 origin-center" />
-                          )}
-                          <span className="shrink-0 text-micro font-medium text-text-tertiary bg-white/50 border border-white/50 px-1 py-0.5 rounded uppercase">
-                            {player.countryCode}
-                          </span>
-                          {player.rankChange !== 0 && (
-                            <span
-                              className={cn(
-                                "text-micro font-semibold tabular-nums",
-                                player.rankChange > 0 ? "text-state-success" : "text-state-danger"
-                              )}
-                            >
-                              {player.rankChange > 0 ? "↑" : "↓"}
-                              {Math.abs(player.rankChange)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </DenseLink>
-                  )}
-
-                  <div className="min-w-[58px] shrink-0 text-right">
-                    <div className="flex flex-col items-end">
-                      <span className="text-body-lg font-bold text-text-primary tabular-nums">
-                        {sortBy === "win_rate"
-                          ? `${(player.winRate).toFixed(2)}%`
-                          : player.points.toLocaleString()}
-                      </span>
-                      <span className="text-micro text-text-tertiary">
-                        {sortBy === "win_rate" ? "胜率" : "积分"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                  player={player}
+                  sortBy={sortBy}
+                  compareMode={compareMode}
+                  isSelected={selectedIds.includes(player.playerId)}
+                  onToggleSelect={toggleSelect}
+                  onOpenBreakdown={handleOpenBreakdown}
+                  onPrefetchBreakdown={handlePrefetchBreakdown}
+                />
               ))}
               <div ref={loadMoreRef} className="py-4 text-center">
                 {loadingMore && (
@@ -393,6 +465,11 @@ export default function RankingsPageClient() {
           </div>
         </div>
       )}
+      <PointsBreakdownSheet
+        player={breakdownPlayer}
+        snapshotId={snapshotId}
+        onClose={handleCloseBreakdown}
+      />
     </main>
   );
 }
