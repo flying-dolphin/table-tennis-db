@@ -365,7 +365,7 @@ function HeroStatusPill({ label }: { label: string }) {
 
 function HeroWinBadge() {
   return (
-    <span className="absolute -bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-brand-strong h-6 w-6 text-[0.72rem] grid place-items-center leading-none text-white ring-1 ring-[#243456]">
+    <span className="pointer-events-none absolute -bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-brand-strong h-6 w-6 text-[0.72rem] grid place-items-center leading-none text-white ring-1 ring-[#243456]">
       胜
     </span>
   );
@@ -394,17 +394,39 @@ function SideAvatarStack({
     const isPair = visiblePlayers.length > 1;
     return (
       <div className={cn("flex h-[4.5rem] items-center justify-center", isPair ? "w-[6.2rem] gap-1" : "w-[4.5rem]")}>
-        {visiblePlayers.map((player, index) => (
-          <PlayerAvatar
-            key={`${player.playerId ?? "player"}-${index}-${player.avatarFile ?? "no-avatar"}`}
-            player={{ ...player, playerId: player.playerId ?? `hero-${sideNo}-${index}` }}
-            size="lg"
-            className={cn(
-              "bg-[#f3f6fb] ring-1 ring-white/90 shadow-lg",
-              isPair ? "!h-[3.75rem] !w-[3.75rem]" : "!h-full !w-full",
-            )}
-          />
-        ))}
+        {visiblePlayers.map((player, index) => {
+          const key = `${player.playerId ?? "player"}-${index}-${player.avatarFile ?? "no-avatar"}`;
+          const slug = player.slug?.trim();
+          const avatar = (
+            <PlayerAvatar
+              key={slug ? undefined : key}
+              player={{ ...player, playerId: player.playerId ?? `hero-${sideNo}-${index}` }}
+              size="lg"
+              className={cn(
+                "bg-[#f3f6fb] ring-1 ring-white/90 shadow-lg",
+                slug ? "!h-full !w-full" : isPair ? "!h-[3.75rem] !w-[3.75rem]" : "!h-full !w-full",
+              )}
+            />
+          );
+
+          if (!slug) {
+            return avatar;
+          }
+
+          return (
+            <DenseLink
+              key={key}
+              href={route(`/players/${slug}`)}
+              aria-label={`查看 ${displayPlayerName(player)} 资料`}
+              className={cn(
+                "block shrink-0 rounded-full transition-transform hover:opacity-95 active:scale-95",
+                isPair ? "h-[3.75rem] w-[3.75rem]" : "h-full w-full",
+              )}
+            >
+              {avatar}
+            </DenseLink>
+          );
+        })}
       </div>
     );
   }
@@ -474,6 +496,7 @@ function MatchScoreHero({
 
   const renderSide = (side: MatchSide | undefined, index: number, winner: boolean) => {
     const countryCode = side?.players[0]?.countryCode ?? null;
+    const maxChars = side && side.players.length > 1 ? 8 : 14;
     return (
       <div className="flex min-w-0 flex-col items-center text-center">
         <div className="relative">
@@ -481,7 +504,29 @@ function MatchScoreHero({
           {winner ? <HeroWinBadge /> : null}
         </div>
         <p className={cn("mt-4 line-clamp-2 text-[0.95rem] font-bold leading-tight", winner ? "text-white" : "text-white/85")}>
-          {side ? sideTitle(side) : "待定"}
+          {side && side.players.length > 0
+            ? side.players.map((player, playerIndex) => {
+                const label = limitName(displayPlayerName(player), maxChars);
+                const slug = player.slug?.trim();
+                return (
+                  <React.Fragment key={`${player.playerId ?? player.name}-${playerIndex}`}>
+                    {playerIndex > 0 ? " / " : null}
+                    {slug ? (
+                      <DenseLink
+                        href={route(`/players/${slug}`)}
+                        className="transition-opacity hover:underline hover:opacity-95 active:opacity-80"
+                      >
+                        {label}
+                      </DenseLink>
+                    ) : (
+                      <span>{label}</span>
+                    )}
+                  </React.Fragment>
+                );
+              })
+            : side
+              ? ""
+              : "待定"}
         </p>
         <p className="mt-1 flex items-center justify-center gap-1.5 text-[0.7rem] font-bold uppercase tracking-wider text-white/45">
           {isStandardTeamCode(countryCode) ? (
